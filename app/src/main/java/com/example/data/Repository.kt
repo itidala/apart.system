@@ -9,9 +9,20 @@ class Repository(private val db: AppDatabase) {
     private val duesDao = db.duesDao()
     private val proposalDao = db.proposalDao()
     private val userVoteDao = db.userVoteDao()
+    private val systemSettingDao = db.systemSettingDao()
+    private val kumbaraDao = db.kumbaraDao()
+    private val sharedItemDao = db.sharedItemDao()
+    private val goldDayDao = db.goldDayDao()
+    private val goldDayMemberDao = db.goldDayMemberDao()
+    private val expenseDao = db.expenseDao()
 
     val allDues: Flow<List<Dues>> = duesDao.getAllDues()
     val allProposals: Flow<List<Proposal>> = proposalDao.getAllProposals()
+    val allSettings: Flow<List<SystemSetting>> = systemSettingDao.getAllSettingsFlow()
+    val allTransactions: Flow<List<KumbaraTransaction>> = kumbaraDao.getAllTransactions()
+    val allSharedItems: Flow<List<SharedItem>> = sharedItemDao.getAllSharedItems()
+    val allGoldDays: Flow<List<GoldDay>> = goldDayDao.getAllGoldDays()
+    val allExpenses: Flow<List<Expense>> = expenseDao.getAllExpenses()
 
     suspend fun insertDues(dues: Dues) = withContext(Dispatchers.IO) {
         duesDao.insertDues(dues)
@@ -42,15 +53,17 @@ class Repository(private val db: AppDatabase) {
         proposalDao.updateProposal(proposal.copy(isCompleted = isCompleted))
     }
 
+    suspend fun updateProposalApproval(proposal: Proposal, isApproved: Boolean) = withContext(Dispatchers.IO) {
+        proposalDao.updateProposal(proposal.copy(isApproved = isApproved))
+    }
+
     fun getVote(proposalId: Int, voterFlatNo: String): Flow<UserVote?> {
         return userVoteDao.getVote(proposalId, voterFlatNo)
     }
 
     suspend fun submitVote(proposalId: Int, voterFlatNo: String, isYes: Boolean) = withContext(Dispatchers.IO) {
-        // Double check if already voted
         val existingVote = userVoteDao.getVoteOneShot(proposalId, voterFlatNo)
         if (existingVote == null) {
-            // Save the user's vote log
             userVoteDao.insertVote(
                 UserVote(
                     proposalId = proposalId,
@@ -59,7 +72,6 @@ class Repository(private val db: AppDatabase) {
                 )
             )
 
-            // Update the proposal voting counts
             val proposal = proposalDao.getProposalById(proposalId)
             if (proposal != null && !proposal.isCompleted) {
                 val updatedProposal = if (isYes) {
@@ -72,13 +84,82 @@ class Repository(private val db: AppDatabase) {
         }
     }
 
+    // Setting management
+    suspend fun getSetting(key: String): String? = withContext(Dispatchers.IO) {
+        systemSettingDao.getSetting(key)?.value
+    }
+
+    suspend fun saveSetting(key: String, value: String) = withContext(Dispatchers.IO) {
+        systemSettingDao.insertSetting(SystemSetting(key, value))
+    }
+
+    // Kumbara transactions
+    suspend fun insertTransaction(transaction: KumbaraTransaction) = withContext(Dispatchers.IO) {
+        kumbaraDao.insertTransaction(transaction)
+    }
+
+    // Second-hand items
+    suspend fun insertSharedItem(item: SharedItem) = withContext(Dispatchers.IO) {
+        sharedItemDao.insertSharedItem(item)
+    }
+
+    suspend fun deleteSharedItem(item: SharedItem) = withContext(Dispatchers.IO) {
+        sharedItemDao.deleteSharedItem(item)
+    }
+
+    // Gold Day Management
+    suspend fun createGoldDay(goldDay: GoldDay, members: List<GoldDayMember>) = withContext(Dispatchers.IO) {
+        val newGoldDayId = goldDayDao.insertGoldDay(goldDay).toInt()
+        members.forEach {
+            goldDayMemberDao.insertMember(it.copy(goldDayId = newGoldDayId))
+        }
+    }
+
+    fun getGoldDayMembers(goldDayId: Int): Flow<List<GoldDayMember>> {
+        return goldDayMemberDao.getMembersFlow(goldDayId)
+    }
+
+    suspend fun updateGoldDay(goldDay: GoldDay) = withContext(Dispatchers.IO) {
+        goldDayDao.updateGoldDay(goldDay)
+    }
+
+    suspend fun deleteGoldDay(goldDay: GoldDay) = withContext(Dispatchers.IO) {
+        goldDayDao.deleteGoldDay(goldDay)
+    }
+
+    suspend fun updateMemberPayment(memberId: Int, isPaid: Boolean) = withContext(Dispatchers.IO) {
+        goldDayMemberDao.updateMemberPaymentStatus(memberId, isPaid)
+    }
+
+    suspend fun advanceGoldDayRound(goldDay: GoldDay) = withContext(Dispatchers.IO) {
+        val members = goldDayMemberDao.getMembersOnce(goldDay.id)
+        if (members.isNotEmpty()) {
+            val nextRound = goldDay.currentRound + 1
+            if (nextRound > goldDay.totalRounds) {
+                goldDayDao.updateGoldDay(goldDay.copy(currentRound = goldDay.totalRounds, isActive = false))
+            } else {
+                goldDayDao.updateGoldDay(goldDay.copy(currentRound = nextRound))
+                goldDayMemberDao.resetMemberPaymentsForRound(goldDay.id)
+            }
+        }
+    }
+
+    // Expense Management
+    suspend fun addExpense(expense: Expense) = withContext(Dispatchers.IO) {
+        expenseDao.insertExpense(expense)
+    }
+
+    suspend fun deleteExpense(expense: Expense) = withContext(Dispatchers.IO) {
+        expenseDao.deleteExpense(expense)
+    }
+
     suspend fun prepopulateIfEmpty() = withContext(Dispatchers.IO) {
         val currentDues = duesDao.getAllDues().firstOrNull() ?: emptyList()
         val currentProposals = proposalDao.getAllProposals().firstOrNull() ?: emptyList()
 
         if (currentDues.isEmpty() && currentProposals.isEmpty()) {
             // 1. Prepopulate Dues
-            val months = listOf("Mayıs 2026", "Nisan 2026")
+            val months = listOf("Mayıs 2026", "Nisan 2026", "Mart 2026")
             val residents = listOf(
                 Pair("Ahmet Yılmaz", "Daire 1"),
                 Pair("Mehmet Demir", "Daire 2"),
@@ -92,7 +173,6 @@ class Repository(private val db: AppDatabase) {
 
             // Dues May 2026
             residents.forEachIndexed { index, (name, flat) ->
-                // Make some paid, some unpaid
                 val isPaid = index % 3 != 1
                 val amount = 1500.0
                 duesDao.insertDues(
@@ -107,7 +187,7 @@ class Repository(private val db: AppDatabase) {
                 )
             }
 
-            // Dues April 2026 (all paid for simplicity)
+            // Dues April 2026
             residents.forEachIndexed { index, (name, flat) ->
                 val amount = 1200.0
                 duesDao.insertDues(
@@ -122,6 +202,22 @@ class Repository(private val db: AppDatabase) {
                 )
             }
 
+            // Dues March 2026
+            residents.forEachIndexed { index, (name, flat) ->
+                val amount = 1200.0
+                val isPaid = index != 2 && index != 5
+                duesDao.insertDues(
+                    Dues(
+                        tenantName = name,
+                        flatNo = flat,
+                        period = months[2],
+                        amount = amount,
+                        isPaid = isPaid,
+                        paymentDate = if (isPaid) System.currentTimeMillis() - 60 * 86400000L - (index * 86400000L) else null
+                    )
+                )
+            }
+
             // 2. Prepopulate Proposals
             val p1Id = proposalDao.insertProposal(
                 Proposal(
@@ -131,7 +227,8 @@ class Repository(private val db: AppDatabase) {
                     creatorFlatNo = "Yönetici",
                     yesVotes = 5,
                     noVotes = 2,
-                    isCompleted = false
+                    isCompleted = false,
+                    isApproved = true
                 )
             ).toInt()
 
@@ -143,7 +240,8 @@ class Repository(private val db: AppDatabase) {
                     creatorFlatNo = "Daire 4",
                     yesVotes = 3,
                     noVotes = 4,
-                    isCompleted = false
+                    isCompleted = false,
+                    isApproved = true
                 )
             ).toInt()
 
@@ -155,12 +253,12 @@ class Repository(private val db: AppDatabase) {
                     creatorFlatNo = "Yönetici",
                     yesVotes = 8,
                     noVotes = 0,
-                    isCompleted = true
+                    isCompleted = true,
+                    isApproved = true
                 )
             ).toInt()
 
             // 3. Prepopulate Votes
-            // Proposal 1
             userVoteDao.insertVote(UserVote(proposalId = p1Id, voterFlatNo = "Daire 1", isYes = true))
             userVoteDao.insertVote(UserVote(proposalId = p1Id, voterFlatNo = "Daire 3", isYes = true))
             userVoteDao.insertVote(UserVote(proposalId = p1Id, voterFlatNo = "Daire 5", isYes = true))
@@ -169,7 +267,6 @@ class Repository(private val db: AppDatabase) {
             userVoteDao.insertVote(UserVote(proposalId = p1Id, voterFlatNo = "Daire 2", isYes = false))
             userVoteDao.insertVote(UserVote(proposalId = p1Id, voterFlatNo = "Daire 4", isYes = false))
 
-            // Proposal 2
             userVoteDao.insertVote(UserVote(proposalId = p2Id, voterFlatNo = "Daire 4", isYes = true))
             userVoteDao.insertVote(UserVote(proposalId = p2Id, voterFlatNo = "Daire 1", isYes = true))
             userVoteDao.insertVote(UserVote(proposalId = p2Id, voterFlatNo = "Daire 3", isYes = true))
@@ -177,6 +274,73 @@ class Repository(private val db: AppDatabase) {
             userVoteDao.insertVote(UserVote(proposalId = p2Id, voterFlatNo = "Daire 5", isYes = false))
             userVoteDao.insertVote(UserVote(proposalId = p2Id, voterFlatNo = "Daire 6", isYes = false))
             userVoteDao.insertVote(UserVote(proposalId = p2Id, voterFlatNo = "Daire 7", isYes = false))
+
+            // 4. Prepopulate Settings
+            systemSettingDao.insertSetting(SystemSetting("proposal_approval_required", "false"))
+
+            // 5. Prepopulate Kumbara Transactions
+            kumbaraDao.insertTransaction(KumbaraTransaction(donorName = "Ahmet Yılmaz", donorFlatNo = "Daire 1", amount = 1000.0, isDonation = true))
+            kumbaraDao.insertTransaction(KumbaraTransaction(donorName = "Elif Kaya", donorFlatNo = "Daire 3", amount = 500.0, isDonation = true))
+            kumbaraDao.insertTransaction(KumbaraTransaction(donorName = "Yönetim", donorFlatNo = "Yönetici", amount = 1200.0, isDonation = false, usedForFlatNo = "Daire 2"))
+
+            // 6. Prepopulate Shared Items (Komşu Paylaşım Köşesi)
+            sharedItemDao.insertSharedItem(SharedItem(
+                title = "Çift Kişilik Minder (Az Kullanılmış)",
+                description = "Balkon için almıştık ama sığmadı. Sıfır gibi, yırtığı söküğü yoktur. Komşularımızdan ihtiyacı olan birisine ücretsiz verebiliriz.",
+                type = "Ücretsiz",
+                priceText = "Hediye",
+                ownerName = "Can Demir",
+                ownerFlatNo = "Daire 5",
+                ownerContact = "0532 987 65 43"
+            ))
+            sharedItemDao.insertSharedItem(SharedItem(
+                title = "Şarjlı Vidalama Seti (Bosh)",
+                description = "Taşınırken almıştım, şu an fazlalık durumda. Her parçası tam, kutusundadır. Birkaç kez kullanıldı.",
+                type = "Satılık",
+                priceText = "1.200 TL",
+                ownerName = "Ahmet Yılmaz",
+                ownerFlatNo = "Daire 1",
+                ownerContact = "0505 123 45 67"
+            ))
+            sharedItemDao.insertSharedItem(SharedItem(
+                title = "Merdiven (3 Basamaklı)",
+                description = "Ev boyama veya temizlik işleriniz için ödünç alabilirsiniz. Kullandıktan sonra geri teslim etmeniz yeterlidir.",
+                type = "Ödünç",
+                priceText = "Emanet",
+                ownerName = "Mehmet Demir",
+                ownerFlatNo = "Daire 2",
+                ownerContact = "0543 456 78 90"
+            ))
+
+            // 7. Prepopulate Expenses
+            expenseDao.insertExpense(Expense(description = "Asansör Aylık Periyodik Bakım", amount = 1800.0, category = "Bakım Onarım", date = System.currentTimeMillis() - 5 * 86400000L))
+            expenseDao.insertExpense(Expense(description = "Ortak Alan Temizlik Malzemeleri", amount = 950.0, category = "Temizlik", date = System.currentTimeMillis() - 10 * 86400000L))
+            expenseDao.insertExpense(Expense(description = "Ortak Elektrik Faturası (Bina Ortak)", amount = 2450.0, category = "Fatura", date = System.currentTimeMillis() - 15 * 86400000L))
+            expenseDao.insertExpense(Expense(description = "Bahçe Toprağı ve Çim Tohumu", amount = 1500.0, category = "Peyzaj", date = System.currentTimeMillis() - 25 * 86400000L))
+
+            // 8. Prepopulate Gold Day
+            val gdId = goldDayDao.insertGoldDay(GoldDay(
+                name = "Komşu Altın Günü (2026)",
+                amountPerRound = 1500.0,
+                intervalWeeks = 4,
+                totalRounds = 8,
+                currentRound = 1,
+                isActive = true,
+                managerCommissionPercent = 2.0
+            )).toInt()
+
+            // Members
+            val members = listOf(
+                GoldDayMember(goldDayId = gdId, flatNo = "Daire 1", residentName = "Ahmet Yılmaz", turnOrder = 1, isPaidForCurrentRound = true),
+                GoldDayMember(goldDayId = gdId, flatNo = "Daire 2", residentName = "Mehmet Demir", turnOrder = 2, isPaidForCurrentRound = true),
+                GoldDayMember(goldDayId = gdId, flatNo = "Daire 3", residentName = "Elif Kaya", turnOrder = 3, isPaidForCurrentRound = false),
+                GoldDayMember(goldDayId = gdId, flatNo = "Daire 4", residentName = "Ayşe Özdemir", turnOrder = 4, isPaidForCurrentRound = true),
+                GoldDayMember(goldDayId = gdId, flatNo = "Daire 5", residentName = "Can Demir", turnOrder = 5, isPaidForCurrentRound = false),
+                GoldDayMember(goldDayId = gdId, flatNo = "Daire 6", residentName = "Zeynep Şahin", turnOrder = 6, isPaidForCurrentRound = false),
+                GoldDayMember(goldDayId = gdId, flatNo = "Daire 7", residentName = "Mustafa Yıldız", turnOrder = 7, isPaidForCurrentRound = false),
+                GoldDayMember(goldDayId = gdId, flatNo = "Daire 8", residentName = "Hüseyin Çelik", turnOrder = 8, isPaidForCurrentRound = false)
+            )
+            members.forEach { goldDayMemberDao.insertMember(it) }
         }
     }
 }

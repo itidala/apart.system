@@ -6,14 +6,30 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 @Database(
-    entities = [Dues::class, Proposal::class, UserVote::class],
-    version = 1,
+    entities = [
+        Dues::class,
+        Proposal::class,
+        UserVote::class,
+        SystemSetting::class,
+        KumbaraTransaction::class,
+        SharedItem::class,
+        GoldDay::class,
+        GoldDayMember::class,
+        Expense::class
+    ],
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun duesDao(): DuesDao
     abstract fun proposalDao(): ProposalDao
     abstract fun userVoteDao(): UserVoteDao
+    abstract fun systemSettingDao(): SystemSettingDao
+    abstract fun kumbaraDao(): KumbaraDao
+    abstract fun sharedItemDao(): SharedItemDao
+    abstract fun goldDayDao(): GoldDayDao
+    abstract fun goldDayMemberDao(): GoldDayMemberDao
+    abstract fun expenseDao(): ExpenseDao
 
     companion object {
         @Volatile
@@ -25,7 +41,9 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "apartment_management_db"
-                ).build()
+                )
+                .fallbackToDestructiveMigration()
+                .build()
                 INSTANCE = instance
                 instance
             }

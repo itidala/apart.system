@@ -45,13 +45,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.data.Dues
-import com.example.data.Proposal
+import com.example.data.*
 import com.example.ui.theme.MyApplicationTheme
 import com.example.viewmodel.MainViewModel
 import com.example.viewmodel.UserRole
 import java.text.SimpleDateFormat
 import java.util.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -317,12 +318,15 @@ fun MainAppScreen() {
             }
 
             // Payment Process Bottom Card Sheet
-            if (paymentDuesTarget != null) {
+            val duesTarget = paymentDuesTarget
+            if (duesTarget != null) {
                 PaymentBottomSheet(
-                    dues = paymentDuesTarget!!,
+                    dues = duesTarget,
                     onPaymentComplete = {
-                        viewModel.togglePaymentStatus(paymentDuesTarget!!)
-                        paymentDuesTarget = null
+                        viewModel.togglePaymentStatus(duesTarget)
+                        if (paymentDuesTarget == duesTarget) {
+                            paymentDuesTarget = null
+                        }
                         Toast.makeText(context, "Aidat ödemesi başarıyla gerçekleştirildi!", Toast.LENGTH_LONG).show()
                     },
                     onDismiss = { paymentDuesTarget = null }
@@ -344,12 +348,21 @@ fun DuesScreen(
     onOpenAddDues: () -> Unit,
     onOpenBulkAddDues: () -> Unit
 ) {
+    var sortOrderNewest by remember { mutableStateOf(true) }
+
     // Separate list based on role
     // Sakin sees only their own flat, managers see all
-    val filteredDues = if (currentRole.isManager) {
-        duesList
-    } else {
-        duesList.filter { it.flatNo == currentRole.flatNo }
+    val filteredDues = remember(duesList, currentRole, sortOrderNewest) {
+        val baseList = if (currentRole.isManager) {
+            duesList
+        } else {
+            duesList.filter { it.flatNo == currentRole.flatNo }
+        }
+        if (sortOrderNewest) {
+            baseList.sortedByDescending { it.id }
+        } else {
+            baseList.sortedBy { it.id }
+        }
     }
 
     // Calculating Statistics
@@ -571,11 +584,27 @@ fun DuesScreen(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
-                Text(
-                    "${filteredDues.size} Kayıt",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clickable { sortOrderNewest = !sortOrderNewest }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                ) {
+                    Icon(
+                        imageVector = if (sortOrderNewest) Icons.Filled.ArrowDownward else Icons.Filled.ArrowUpward,
+                        contentDescription = "Sırala",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (sortOrderNewest) "En Yeni" else "En Eski",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
 
@@ -833,6 +862,9 @@ fun VotingScreen(
     proposals: List<Proposal>,
     onCreateProposal: () -> Unit
 ) {
+    val approvedProposals = remember(proposals) { proposals.filter { it.isApproved } }
+    val pendingProposals = remember(proposals) { proposals.filter { !it.isApproved } }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -914,9 +946,129 @@ fun VotingScreen(
         }
 
         // Active count and list header
+
+        // 1. Pending Approvals Queue (Yalnızca Yönetici Görür)
+        if (currentRole.isManager && pendingProposals.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Yönetici Onayı Bekleyenler",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Black,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.error,
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = "${pendingProposals.size} İstek",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            items(pendingProposals, key = { "pending_${it.id}" }) { proposal ->
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = proposal.title,
+                                fontWeight = FontWeight.Black,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.error.copy(alpha = 0.1f)
+                            ) {
+                                Text(
+                                    "Onay Bekliyor",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = proposal.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.error.copy(alpha = 0.15f))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Gönderen: ${proposal.creatorName} (${proposal.creatorFlatNo})",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { viewModel.approveProposal(proposal) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.height(30.dp)
+                                ) {
+                                    Icon(Icons.Filled.Check, contentDescription = "Yayınla", modifier = Modifier.size(12.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Yayınla", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+
+                                Button(
+                                    onClick = { viewModel.deleteProposal(proposal) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.height(30.dp)
+                                ) {
+                                    Icon(Icons.Filled.Delete, contentDescription = "Reddet/Sil", modifier = Modifier.size(12.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Reddet", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Main Approved Board
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -927,7 +1079,7 @@ fun VotingScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    "${proposals.size} Karar",
+                    "${approvedProposals.size} Karar",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -935,7 +1087,7 @@ fun VotingScreen(
         }
 
         // List representation
-        if (proposals.isEmpty()) {
+        if (approvedProposals.isEmpty()) {
             item {
                 Column(
                     modifier = Modifier
@@ -951,17 +1103,19 @@ fun VotingScreen(
                         modifier = Modifier.size(48.dp)
                     )
                     Text(
-                        "Hiç teklif veya oylama yok.",
+                        "Yayınlanmış oylama bulunamadı.",
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
         } else {
-            items(proposals, key = { it.id }) { proposal ->
+            items(approvedProposals, key = { it.id }) { proposal ->
                 // Collect internal user vote reactively if exist
-                val userVoteState by viewModel.getVoteForProposal(proposal.id, currentRole.flatNo)
-                    .collectAsStateWithLifecycle(initialValue = null)
+                val userVoteFlow = remember(proposal.id, currentRole.flatNo) {
+                    viewModel.getVoteForProposal(proposal.id, currentRole.flatNo)
+                }
+                val userVoteState by userVoteFlow.collectAsStateWithLifecycle(initialValue = null)
 
                 ProposalCardItem(
                     proposal = proposal,
@@ -1233,192 +1387,481 @@ fun ManagementScreen(
     duesList: List<Dues>,
     proposals: List<Proposal>
 ) {
-    // Generate building announcements log
-    val announcements = listOf(
-        Pair("Ortak Asansör Revizyonu ve Bakımı", "Salı günü sabah 09:00 ile 17:00 saatleri arasında ana kule asansörü teknik ekip tarafından test edilecektir. Lütfen merdivenleri tercih edin."),
-        Pair("Bahçe İlaçlaması", "Sıcakların artması sebebiyle haşerelere karşı tüm yeşil alanlarda ilaçlama yapılacaktır. Evcil dostlarımızın 24 saat çim alanlara basmaması önerilir."),
-        Pair("Huzur ve Gürültü Kuralları", "Hafta içi saat 22:00, hafta sonu 23:30 sonrasında sakinlerin gürültü, müzik veya tadilat işlemlerinden kaçınması yasal yönetim tüzüğü tüzüğünce rica olunur.")
-    )
+    val context = LocalContext.current
+    val settingsList by viewModel.settingsList.collectAsStateWithLifecycle()
+    val kumbaraTransactions by viewModel.kumbaraTransactions.collectAsStateWithLifecycle()
+    val sharedItems by viewModel.sharedItems.collectAsStateWithLifecycle()
+    val goldDays by viewModel.goldDays.collectAsStateWithLifecycle()
+    val expensesList by viewModel.expensesList.collectAsStateWithLifecycle()
+    val isProposalApprovalRequired by viewModel.isProposalApprovalRequired.collectAsStateWithLifecycle()
 
-    LazyColumn(
+    var activeSubTab by remember { mutableStateOf(0) }
+    // 0: Duyurular & Ayarlar
+    // 1: Gelir-Gider & PDF Rapor
+    // 2: Yardımlaşma Kumbarası
+    // 3: Eşya Paylaşım Köşesi
+    // 4: Komşu Altın Günü
+
+    // Dialog flags
+    var showAddExpenseDialog by remember { mutableStateOf(false) }
+    var showDonateKumbaraDialog by remember { mutableStateOf(false) }
+    var showAddSharedItemDialog by remember { mutableStateOf(false) }
+    var showCreateGoldDayDialog by remember { mutableStateOf(false) }
+    var selectedItemForContact by remember { mutableStateOf<SharedItem?>(null) }
+    var selectedGoldDayDetails by remember { mutableStateOf<GoldDay?>(null) }
+
+    Column(
         modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 80.dp)
+            .fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Finansal Grafikler Canvas
-        item {
-            var selectedPeriodForChart by remember { mutableStateOf("Mayıs 2026") }
-
-            Text(
-                text = "Finansal Gelişim Grafiği (Bina Geneli)",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.padding(top = 8.dp)
+        // Aesthetic High Density Tab Row
+        ScrollableTabRow(
+            selectedTabIndex = activeSubTab,
+            edgePadding = 16.dp,
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f),
+            contentColor = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            val tabs = listOf(
+                Pair("Duyurular & Ayar", Icons.Filled.Campaign),
+                Pair("Bütçe & Rapor", Icons.Filled.AccountBalance),
+                Pair("Kumbaramız", Icons.Filled.CardGiftcard),
+                Pair("Eşya Paylaşım", Icons.Filled.ShoppingBag),
+                Pair("Altın Günü", Icons.Filled.Groups)
             )
-
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp)
-                    .shadow(1.dp, shape = RoundedCornerShape(20.dp))
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Tahsilat Dağılımı",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-
-                        // Short selector row for charts
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            listOf("Mayıs 2026", "Nisan 2026").forEach { p ->
-                                SuggestionChip(
-                                    onClick = { selectedPeriodForChart = p },
-                                    label = { Text(p, fontSize = 10.sp) },
-                                    colors = SuggestionChipDefaults.suggestionChipColors(
-                                        containerColor = if (selectedPeriodForChart == p) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
-                                    )
-                                )
-                            }
-                        }
-                    }
-
-                    // Query dues based on period
-                    val duesForSelected = duesList.filter { it.period == selectedPeriodForChart }
-                    val totalPaidAmount = duesForSelected.filter { it.isPaid }.sumOf { it.amount }
-                    val totalUnpaidAmount = duesForSelected.filter { !it.isPaid }.sumOf { it.amount }
-                    val maxValue = if (totalPaidAmount + totalUnpaidAmount == 0.0) 1.0f else (totalPaidAmount + totalUnpaidAmount).toFloat()
-
-                    // Canvas Bar Charts Drawing
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(130.dp)
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val w = size.width
-                            val h = size.height
-
-                            val barWidth = 70.dp.toPx()
-                            val spacing = 30.dp.toPx()
-
-                            val maxBarHeight = h - 25.dp.toPx()
-
-                            // Bar 1 : Paid
-                            val paidRatio = totalPaidAmount.toFloat() / maxValue
-                            val bar1Height = maxBarHeight * paidRatio
-                            val x1 = w / 2 - barWidth - spacing / 2
-                            val y1 = h - 20.dp.toPx() - bar1Height
-
-                            drawRoundRect(
-                                color = Color(0xFF2E7D32),
-                                topLeft = Offset(x1, y1),
-                                size = Size(barWidth, bar1Height),
-                                cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
-                            )
-
-                            // Bar 2 : Unpaid
-                            val unpaidRatio = totalUnpaidAmount.toFloat() / maxValue
-                            val bar2Height = maxBarHeight * unpaidRatio
-                            val x2 = w / 2 + spacing / 2
-                            val y2 = h - 20.dp.toPx() - bar2Height
-
-                            drawRoundRect(
-                                color = Color(0xFFC62828),
-                                topLeft = Offset(x2, y2),
-                                size = Size(barWidth, bar2Height),
-                                cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
-                            )
-                        }
-                    }
-
-                    // Legends info
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceAround
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Box(modifier = Modifier.size(10.dp).background(Color(0xFF2E7D32), CircleShape))
-                            Text("Tahsil Edilen: %,.0f TL".format(totalPaidAmount), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Box(modifier = Modifier.size(10.dp).background(Color(0xFFC62828), CircleShape))
-                            Text("Bekleyen: %,.0f TL".format(totalUnpaidAmount), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
+            tabs.forEachIndexed { index, (label, icon) ->
+                Tab(
+                    selected = activeSubTab == index,
+                    onClick = { activeSubTab = index },
+                    icon = { Icon(icon, contentDescription = label, modifier = Modifier.size(16.dp)) },
+                    text = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                )
             }
         }
 
-        // Announcements Log
-        item {
-            Text(
-                text = "Resmi Duyuru & İlan Paneli",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-        }
-
-        items(announcements) { announce ->
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Announcement,
-                            contentDescription = "Announcement Flag",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = announce.first,
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = announce.second,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            lineHeight = 16.sp
-                        )
-                    }
-                }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            when (activeSubTab) {
+                0 -> AnnouncementsAndSettingsSection(
+                    currentRole = currentRole,
+                    isProposalApprovalRequired = isProposalApprovalRequired,
+                    onToggleSetting = { viewModel.updateProposalApprovalSetting(!isProposalApprovalRequired) }
+                )
+                1 -> BudgetAndReportSection(
+                    viewModel = viewModel,
+                    currentRole = currentRole,
+                    duesList = duesList,
+                    expensesList = expensesList,
+                    proposals = proposals,
+                    onAddExpenseClick = { showAddExpenseDialog = true }
+                )
+                2 -> KumbaraSection(
+                    viewModel = viewModel,
+                    currentRole = currentRole,
+                    duesList = duesList,
+                    kumbaraTransactions = kumbaraTransactions,
+                    onDonateClick = { showDonateKumbaraDialog = true }
+                )
+                3 -> SharedItemsSection(
+                    currentRole = currentRole,
+                    sharedItems = sharedItems,
+                    onAddItemClick = { showAddSharedItemDialog = true },
+                    onContactClick = { selectedItemForContact = it },
+                    onDeleteClick = { viewModel.deleteSharedItem(it) }
+                )
+                4 -> GoldDaySection(
+                    viewModel = viewModel,
+                    currentRole = currentRole,
+                    goldDays = goldDays,
+                    onCreateGoldDayClick = { showCreateGoldDayDialog = true },
+                    onViewDetailsClick = { selectedGoldDayDetails = it }
+                )
             }
         }
     }
+
+    // --- DIALOGS FOR NEW FEATURES ---
+
+    // 1. ADD EXPENSE DIALOG
+    if (showAddExpenseDialog) {
+        var desc by remember { mutableStateOf("") }
+        var amountText by remember { mutableStateOf("") }
+        var category by remember { mutableStateOf("Bakım Onarım") }
+        val categories = listOf("Bakım Onarım", "Temizlik", "Peyzaj", "Fatura", "Diğer")
+
+        AlertDialog(
+            onDismissRequest = { showAddExpenseDialog = false },
+            title = { Text("Yeni Harcama Kaydı Ekle", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = desc,
+                        onValueChange = { desc = it },
+                        label = { Text("Harcama Açıklaması") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it },
+                        label = { Text("Tutar (TL)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Kategori Seçimi:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        categories.forEach { cat ->
+                            FilterChip(
+                                selected = category == cat,
+                                onClick = { category = cat },
+                                label = { Text(cat, fontSize = 10.sp) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val amt = amountText.toDoubleOrNull() ?: 0.0
+                        if (desc.isNotEmpty() && amt > 0.0) {
+                            viewModel.addExpense(desc, amt, category)
+                            showAddExpenseDialog = false
+                            Toast.makeText(context, "Harcama başarıyla kaydedildi.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Lütfen geçerli alanlar giriniz.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
+                    Text("Kaydet")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddExpenseDialog = false }) {
+                    Text("İptal")
+                }
+            }
+        )
+    }
+
+    // 2. DONATE KUMBARA DIALOG
+    if (showDonateKumbaraDialog) {
+        var donationAmtText by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = { showDonateKumbaraDialog = false },
+            title = { Text("Yardım Kumbarasına Bağış Yap", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "Dairenizin sadaka, fitre veya komşu yardımlaşma katkısı doğrudan havuzda birikecektir.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = donationAmtText,
+                        onValueChange = { donationAmtText = it },
+                        label = { Text("Bağış Tutarı (TL)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val valDouble = donationAmtText.toDoubleOrNull() ?: 0.0
+                        if (valDouble > 0.0) {
+                            viewModel.donateToKumbara(valDouble)
+                            showDonateKumbaraDialog = false
+                            Toast.makeText(context, "Kumbaramıza yardımınız ulaştırıldı. Teşekkür ederiz!", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                ) {
+                    Text("Destek Ol")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDonateKumbaraDialog = false }) {
+                    Text("Kapat")
+                }
+            }
+        )
+    }
+
+    // 3. ADD SHARED ITEM DIALOG
+    if (showAddSharedItemDialog) {
+        var title by remember { mutableStateOf("") }
+        var description by remember { mutableStateOf("") }
+        var type by remember { mutableStateOf("Ücretsiz") }
+        var priceText by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = { showAddSharedItemDialog = false },
+            title = { Text("Eşya İlanı Ver", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("Eşya Başlığı (Örn: Gardırop)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = description,
+                        onValueChange = { description = it },
+                        label = { Text("Detaylı Açıklama (Örn: Hasarsız sıfır gibi)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        listOf("Ücretsiz", "Satılık", "Ödünç").forEach { t ->
+                            FilterChip(
+                                selected = type == t,
+                                onClick = { type = t },
+                                label = { Text(t, fontSize = 10.sp) }
+                            )
+                        }
+                    }
+                    if (type == "Satılık") {
+                        OutlinedTextField(
+                            value = priceText,
+                            onValueChange = { priceText = it },
+                            label = { Text("Fiyat Teklifi (Örn: 400 TL)") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (title.isNotEmpty() && description.isNotEmpty()) {
+                            viewModel.addSharedItem(
+                                title,
+                                description,
+                                type,
+                                if (type == "Satılık") priceText else if (type == "Ödünç") "Emanet" else "Hediye"
+                            )
+                            showAddSharedItemDialog = false
+                            Toast.makeText(context, "Eşya paylaşım köşesinde yayınlandı!", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
+                    Text("Yayınla")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddSharedItemDialog = false }) {
+                    Text("Vazgeç")
+                }
+            }
+        )
+    }
+
+    // 4. SHARED ITEM CONTACT DETAILS DIALOG
+    val contactVal = selectedItemForContact
+    if (contactVal != null) {
+        AlertDialog(
+            onDismissRequest = { selectedItemForContact = null },
+            title = { Text("Komşu İletişim Kartı", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text("İlan Sahibi:", fontWeight = FontWeight.Bold)
+                    Text("${contactVal.ownerName} (${contactVal.ownerFlatNo})", style = MaterialTheme.typography.bodyLarge)
+                    Text("İrtibat Telefon Numarası:", fontWeight = FontWeight.Bold)
+                    Text(contactVal.ownerContact, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text("Bina İçi Güvenli Hat:", fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
+                            Text(
+                                "Komşunuza arayarak veya SMS yazarak 'Paylaşım köşesindeki ${contactVal.title} ürünüyle ilgileniyorum' şeklinde bilgi verebilir, ortak alanda elden teslim alabilirsiniz.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                lineHeight = 14.sp
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        selectedItemForContact = null
+                        Toast.makeText(context, "Numara panoya kopyalandı veya SMS yönlendirildi.", Toast.LENGTH_SHORT).show()
+                    }
+                ) {
+                    Text("Tamam")
+                }
+            }
+        )
+    }
+
+    // 5. CREATE GOLD DAY DIALOG (Yönetici)
+    if (showCreateGoldDayDialog) {
+        var dayName by remember { mutableStateOf("") }
+        var amtRoundText by remember { mutableStateOf("") }
+        var totalRoundText by remember { mutableStateOf("8") }
+        var commissionPctText by remember { mutableStateOf("2.0") }
+        val flatsList = listOf("Daire 1", "Daire 2", "Daire 3", "Daire 4", "Daire 5", "Daire 6", "Daire 7", "Daire 8")
+        val selectedFlats = remember { mutableStateListOf(*flatsList.toTypedArray()) }
+
+        AlertDialog(
+            onDismissRequest = { showCreateGoldDayDialog = false },
+            title = { Text("Yeni Altın Günü Grubu Kur", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    OutlinedTextField(
+                        value = dayName,
+                        onValueChange = { dayName = it },
+                        label = { Text("Altın Günü Adı") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = amtRoundText,
+                        onValueChange = { amtRoundText = it },
+                        label = { Text("Tur Başına Pay (TL)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = commissionPctText,
+                        onValueChange = { commissionPctText = it },
+                        label = { Text("Yönetici Komisyon Yüzdesi (%)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Katılımcı Seçimleri (%d seçildi):".format(selectedFlats.size), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        flatsList.forEach { f ->
+                            val isChosen = selectedFlats.contains(f)
+                            FilterChip(
+                                selected = isChosen,
+                                onClick = {
+                                    if (isChosen) selectedFlats.remove(f) else selectedFlats.add(f)
+                                },
+                                label = { Text(f, fontSize = 9.sp) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val amount = amtRoundText.toDoubleOrNull() ?: 0.0
+                        val com = commissionPctText.toDoubleOrNull() ?: 0.0
+                        if (dayName.isNotEmpty() && amount > 0.0 && selectedFlats.isNotEmpty()) {
+                            viewModel.startNewGoldDay(dayName, amount, selectedFlats.size, com, selectedFlats.toList())
+                            showCreateGoldDayDialog = false
+                            Toast.makeText(context, "Altın Günü grubu kuruldu!", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
+                    Text("Grubu Kur")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateGoldDayDialog = false }) {
+                    Text("Vazgeç")
+                }
+            }
+        )
+    }
+
+    // 6. GOLD DAY DETAILS AND COMPANIONS INDEX SELECTOR
+    val gdSelected = selectedGoldDayDetails
+    if (gdSelected != null) {
+        val participantFlow = remember(gdSelected) { viewModel.getGoldDayMembersFlow(gdSelected.id) }
+        val activeMembers by participantFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+
+        AlertDialog(
+            onDismissRequest = { selectedGoldDayDetails = null },
+            title = {
+                Column {
+                    Text(gdSelected.name, fontWeight = FontWeight.Bold)
+                    Text("Katılımcı Raporu & Ödeme Tablosu", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Aşağıdaki listedeki her üyenin bu ayki katılım payını ödeyip ödemediğini listeleyebilir veya yönetici olarak onaylayabilirsiniz.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.heightIn(max = 260.dp)
+                    ) {
+                        items(activeMembers) { member ->
+                            Card(
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.1f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(member.residentName, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(member.flatNo, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text("Sıra: %d".format(member.turnOrder), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
+
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (member.isPaidForCurrentRound) {
+                                            Surface(shape = CircleShape, color = Color(0xFFE8F5E9)) {
+                                                Text("Ödedi", fontSize = 9.sp, color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                            }
+                                        } else {
+                                            Surface(shape = CircleShape, color = Color(0xFFFFEBEE)) {
+                                                Text("Bekliyor", fontSize = 9.sp, color = Color(0xFFC62828), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                            }
+                                        }
+
+                                        if (currentRole.isManager && gdSelected.isActive) {
+                                            Checkbox(
+                                                checked = member.isPaidForCurrentRound,
+                                                onCheckedChange = { viewModel.toggleMemberGoldPayment(member) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { selectedGoldDayDetails = null }) {
+                    Text("Tamam")
+                }
+            }
+        )
+    }
 }
+
 
 // ==========================================
 // CUSTOM UI MODALS & DIALOGS
@@ -1701,6 +2144,7 @@ fun PaymentBottomSheet(
     onPaymentComplete: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     var cardNumber by remember { mutableStateOf("") }
     var expiry by remember { mutableStateOf("") }
     var cvv by remember { mutableStateOf("") }
@@ -1844,12 +2288,11 @@ fun PaymentBottomSheet(
                 Button(
                     onClick = {
                         isProcessing = true
-                        // Simulate delay
-                        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-                        mainHandler.postDelayed({
+                        scope.launch {
+                            delay(2000)
                             isProcessing = false
                             onPaymentComplete()
-                        }, 2000)
+                        }
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1868,3 +2311,868 @@ fun PaymentBottomSheet(
         }
     }
 }
+
+
+// ==========================================
+// OUTSTANDING TAB WORKCOMPANIONS FOR MANAGEMENT TAB
+// ==========================================
+
+@Composable
+fun AnnouncementsAndSettingsSection(
+    currentRole: UserRole,
+    isProposalApprovalRequired: Boolean,
+    onToggleSetting: () -> Unit
+) {
+    val announcements = remember {
+        listOf(
+            Pair("Ortak Asansör Revizyonu ve Bakımı", "Salı günü sabah 09:00 ile 17:00 saatleri arasında ana kule asansörü teknik ekip tarafından test edilecektir. Lütfen merdivenleri tercih edin."),
+            Pair("Bahçe İlaçlaması", "Sıcakların artması sebebiyle haşerelere karşı tüm yeşil alanlarda ilaçlama yapılacaktır. Evcil dostlarımızın 24 saat çim alanlara basmaması önerilir."),
+            Pair("Huzur ve Gürültü Kuralları", "Hafta içi saat 22:00, hafta sonu 23:30 sonrasında sakinlerin gürültü, müzik veya tadilat işlemlerinden kaçınması yasal yönetim tüzüğü tüzüğünce rica olunur.")
+        )
+    }
+
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(bottom = 24.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        if (currentRole.isManager) {
+            item {
+                Text(
+                    "Sistem ve İzin Ayarları (Yönetici)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Black
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Sakin Talepleri Onay Gerektirsin", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Aktif edilirse sakinlerin başlattığı oylamalar doğrudan yayınlanmaz; önce yönetici onayı gerekir.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = isProposalApprovalRequired,
+                            onCheckedChange = { onToggleSetting() }
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Text("Resmi İlan & Duyuru Paneli", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black)
+        }
+
+        items(announcements) { announce ->
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Campaign,
+                            contentDescription = "Announcement",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = announce.first,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = announce.second,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 16.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun BudgetAndReportSection(
+    viewModel: MainViewModel,
+    currentRole: UserRole,
+    duesList: List<Dues>,
+    expensesList: List<com.example.data.Expense>,
+    proposals: List<Proposal>,
+    onAddExpenseClick: () -> Unit
+) {
+    val context = LocalContext.current
+    var reportInterval by remember { mutableStateOf("Yıllık") }
+    val now = System.currentTimeMillis()
+
+    // Filter expenses based on interval
+    val filteredExpenses = remember(expensesList, reportInterval) {
+        val days = when (reportInterval) {
+            "Aylık" -> 30
+            "3 Aylık" -> 90
+            "6 Aylık" -> 180
+            else -> 365
+        }
+        val minTime = now - days * 24L * 3600L * 1000L
+        expensesList.filter { it.date >= minTime }
+    }
+
+    // Calculating totals
+    val totalIncome = duesList.filter { it.isPaid }.sumOf { it.amount }
+    val totalExpenses = filteredExpenses.sumOf { it.amount }
+    val netBalance = totalIncome - expensesList.sumOf { it.amount } // absolute bank balance
+
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(bottom = 24.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        // Stats Overview cards
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("Gelir Havuzu", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        Text(String.format(Locale("tr", "TR"), "%,.0f TL", totalIncome), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black)
+                    }
+                }
+
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("Harcamalar", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        Text(String.format(Locale("tr", "TR"), "%,.0f TL", totalExpenses), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black)
+                    }
+                }
+            }
+        }
+
+        // Interval selectors
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Rapor Periyodu", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("Aylık", "3 Aylık", "6 Aylık", "Yıllık").forEach { interval ->
+                        SuggestionChip(
+                            onClick = { reportInterval = interval },
+                            label = { Text(interval, fontSize = 10.sp) },
+                            colors = SuggestionChipDefaults.suggestionChipColors(
+                                containerColor = if (reportInterval == interval) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        // Action Buttons Row (PDF and add expense)
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        exportFinancialReportToPdf(
+                            context = context,
+                            periodFilter = reportInterval,
+                            totalIncome = totalIncome,
+                            totalExpenses = totalExpenses,
+                            netBalance = netBalance,
+                            expenses = filteredExpenses,
+                            decisions = proposals
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.Share, contentDescription = "PDF", modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Detaylı PDF Rapor Al", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+
+                if (currentRole.isManager) {
+                    Button(
+                        onClick = onAddExpenseClick,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "Ekle", modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Harcama Kaydet", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Expense Category visual breakdown
+        item {
+            Text("Harcanan Kalem Detayları (Kategori)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+            Spacer(modifier = Modifier.height(2.dp))
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val categories = listOf("Bakım Onarım", "Temizlik", "Peyzaj", "Fatura", "Diğer")
+                    categories.forEach { cat ->
+                        val amount = filteredExpenses.filter { it.category == cat }.sumOf { it.amount }
+                        val ratio = if (totalExpenses == 0.0) 0f else (amount / totalExpenses).toFloat()
+                        Column {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(cat, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                Text(String.format(Locale("tr", "TR"), "%,.0f TL (%.1f%%)", amount, ratio * 100), fontSize = 11.sp, fontWeight = FontWeight.Black)
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            LinearProgressIndicator(
+                                progress = { ratio },
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                                color = MaterialTheme.colorScheme.error,
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Ledger list
+        item {
+            Text("Gider Defteri (Harcama Geçmişi)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+        }
+
+        if (filteredExpenses.isEmpty()) {
+            item {
+                Text("Bu periyoda ait harcama girilmemiştir.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            items(filteredExpenses, key = { it.id }) { exp ->
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.12f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(exp.description, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(exp.category, fontSize = 10.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                Text(
+                                    SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date(exp.date)),
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(String.format(Locale("tr", "TR"), "-%,.0f TL", exp.amount), fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.error, fontSize = 14.sp)
+                            if (currentRole.isManager) {
+                                IconButton(
+                                    onClick = { viewModel.deleteExpense(exp) },
+                                    modifier = Modifier.size(28.dp).background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f), CircleShape)
+                                ) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Sil", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun KumbaraSection(
+    viewModel: MainViewModel,
+    currentRole: UserRole,
+    duesList: List<Dues>,
+    kumbaraTransactions: List<com.example.data.KumbaraTransaction>,
+    onDonateClick: () -> Unit
+) {
+    val balance = kumbaraTransactions.sumOf { if (it.isDonation) it.amount else -it.amount }
+    val unpaidDues = duesList.filter { !it.isPaid }
+
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(bottom = 24.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        // Balance Card
+        item {
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Filled.CardGiftcard, contentDescription = "Kumbara", modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Bina Sakinleri Yardımlaşma Kumbarası", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
+                        Text(String.format(Locale("tr", "TR"), "%,.2f TL", balance), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
+                    }
+
+                    Text(
+                        "Kumbara sisteminde toplanan sadaka, fitre ve yardımlar; asgari geçim şartlarında zorlanan veya aidat ödemesinde sıkıntı yaşayan dairelerimizin borçlarını kapatmakta doğrudan kullanılır. Komşuluk paylaştıkça güzeldir.",
+                        style = MaterialTheme.typography.labelSmall,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+                        lineHeight = 14.sp
+                    )
+
+                    Button(
+                        onClick = onDonateClick,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.Favorite, contentDescription = "Kalp", modifier = Modifier.size(16.dp), tint = Color.White)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Kumbaraya Yardım Gönder (Sadaka / Bağış)", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        // Residents in need of aid section (Sadece yönetici görebilir)
+        if (currentRole.isManager) {
+            item {
+                Text("Mali Durumu Takip Edilen Daireler (Borç Kapatma)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
+            }
+
+            if (unpaidDues.isEmpty()) {
+                item {
+                    Text("Borcu bulunan daire bulunmamaktadır. Harika!", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                items(unpaidDues, key = { "unpaid_${it.id}" }) { duesItem ->
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(duesItem.tenantName, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                                Text("${duesItem.flatNo} - ${duesItem.period}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(String.format(Locale("tr", "TR"), "Borç Tutarı: %,.0f TL", duesItem.amount), fontSize = 12.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.error)
+                            }
+
+                            Button(
+                                onClick = { viewModel.payUnpaidDuesWithKumbara(duesItem) },
+                                enabled = balance >= duesItem.amount,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32), disabledContainerColor = Color.LightGray),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp)
+                            ) {
+                                Icon(Icons.Filled.CardGiftcard, contentDescription = "Kapa", modifier = Modifier.size(14.dp), tint = Color.White)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Kumbarayla Kapat", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Transactions History
+        item {
+            Text("Kumbaranın Son Hareketleri", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
+        }
+
+        if (kumbaraTransactions.isEmpty()) {
+            item {
+                Text("Henüz hareket kaydı bulunmamaktadır.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            items(kumbaraTransactions, key = { "trans_${it.id}" }) { tx ->
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.08f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            val msg = if (tx.isDonation) "Bağış Alındı: ${tx.donorName}" else "Borç Kapatıldı: ${tx.usedForFlatNo}"
+                            Text(msg, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(tx.timestamp)),
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        val styleColor = if (tx.isDonation) Color(0xFF2E7D32) else Color(0xFFC62828)
+                        val sign = if (tx.isDonation) "+" else "-"
+                        Text(
+                            String.format(Locale("tr", "TR"), "%s%,.0f TL", sign, tx.amount),
+                            fontWeight = FontWeight.Black,
+                            color = styleColor,
+                            fontSize = 14.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SharedItemsSection(
+    currentRole: UserRole,
+    sharedItems: List<com.example.data.SharedItem>,
+    onAddItemClick: () -> Unit,
+    onContactClick: (com.example.data.SharedItem) -> Unit,
+    onDeleteClick: (com.example.data.SharedItem) -> Unit
+) {
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(bottom = 24.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        // Hero Header Button
+        item {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Sakinler Arası Eşya Paylaşım ve Geri Dönüşüm Köşesi", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
+                    Text("Evlerimizde fazla olan, kullanmadığımız eşyaları burada yayınlayarak ihtiyacı olan komşularımızla ücretsiz, satılık veya ödünç yoluyla paylaşabiliriz. Komşuluk ilişkilerini güçlendirelim!", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                    Button(
+                        onClick = onAddItemClick,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "Ekle", modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Dairemden Eşya İlanı Ekle", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Aktif Sakin İlanları", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
+                Text("${sharedItems.size} Ürün", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        if (sharedItems.isEmpty()) {
+            item {
+                Text("Yayınlanmış ilan bulunmamaktadır. Dairenizden ilk ilanı ekleyebilirsiniz!", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 12.dp))
+            }
+        } else {
+            items(sharedItems, key = { "item_${it.id}" }) { itemVal ->
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val typeColor = when (itemVal.type) {
+                                    "Ücretsiz" -> Color(0xFF2E7D32)
+                                    "Ödünç" -> Color(0xFF1565C0)
+                                    else -> Color(0xFFE65100)
+                                }
+                                Surface(shape = RoundedCornerShape(6.dp), color = typeColor.copy(alpha = 0.12f)) {
+                                    Text(
+                                        itemVal.type,
+                                        color = typeColor,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+
+                                if (itemVal.priceText.isNotEmpty()) {
+                                    Text(itemVal.priceText, fontWeight = FontWeight.Black, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+
+                            if (currentRole.isManager || currentRole.flatNo == itemVal.ownerFlatNo) {
+                                IconButton(
+                                    onClick = { onDeleteClick(itemVal) },
+                                    modifier = Modifier.size(28.dp).background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f), CircleShape)
+                                ) {
+                                    Icon(Icons.Filled.Delete, contentDescription = "Sil", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
+                                }
+                            }
+                        }
+
+                        Text(itemVal.title, fontWeight = FontWeight.Black, style = MaterialTheme.typography.bodyLarge)
+                        Text(itemVal.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.1f))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Sakin: ${itemVal.ownerName} (${itemVal.ownerFlatNo})", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Button(
+                                onClick = { onContactClick(itemVal) },
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Icon(Icons.Filled.Phone, contentDescription = "Ara", modifier = Modifier.size(12.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("İletişime Geç", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun GoldDaySection(
+    viewModel: MainViewModel,
+    currentRole: UserRole,
+    goldDays: List<com.example.data.GoldDay>,
+    onCreateGoldDayClick: () -> Unit,
+    onViewDetailsClick: (com.example.data.GoldDay) -> Unit
+) {
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(bottom = 24.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        item {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Sakinler Arası Altın Günü Kulübü", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Text("Apartman içi dayanışmayı birikimle pekiştirmek için komşularınızla Altın Günü organize edebilirsiniz. Her ay sıra bir daireye geçer, toplanan birikim o daireye verilir. Yönetici komisyon kesintisi belirleyebilir.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
+                    if (currentRole.isManager) {
+                        Button(
+                            onClick = onCreateGoldDayClick,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = "Ekle", modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Yeni Altın Günü Grubu Başlat", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Text("Komşu Altın Günleri", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
+        }
+
+        if (goldDays.isEmpty()) {
+            item {
+                Text("Henüz başlamış bir altın günü grubu bulunmamaktadır.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 12.dp))
+            }
+        } else {
+            items(goldDays, key = { "gd_${it.id}" }) { gd ->
+                val membersFlow = remember(gd) { viewModel.getGoldDayMembersFlow(gd.id) }
+                val members by membersFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+
+                val currentRoundRecipient = members.find { it.turnOrder == gd.currentRound }
+                val currentRoundPaymentsCount = members.count { it.isPaidForCurrentRound }
+                val potAmount = gd.amountPerRound * members.size
+                val commissionAmount = potAmount * (gd.managerCommissionPercent / 100f)
+                val netPayout = potAmount - commissionAmount
+
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = if (gd.isActive) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(gd.name, fontWeight = FontWeight.Black, style = MaterialTheme.typography.bodyLarge)
+                            Surface(shape = RoundedCornerShape(6.dp), color = if (gd.isActive) Color(0xFFE8F5E9) else Color.LightGray) {
+                                Text(
+                                    if (gd.isActive) "AKTİF GÜN" else "TAMAMLANDI",
+                                    color = if (gd.isActive) Color(0xFF2E7D32) else Color.DarkGray,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Tur (Round): ${gd.currentRound} / ${gd.totalRounds}", style = MaterialTheme.typography.bodySmall)
+                            Text("Aylık Pay: ${String.format(Locale("tr"), "%,.0f TL", gd.amountPerRound)}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                        }
+
+                        if (gd.isActive && currentRoundRecipient != null) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Filled.Star, contentDescription = "Star", tint = Color(0xFFFFB300), modifier = Modifier.size(20.dp))
+                                    Column {
+                                        Text("Bu Ay Havuz Sahipliği (Alıcı Sakin)", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        Text("${currentRoundRecipient.residentName} (${currentRoundRecipient.flatNo})", fontWeight = FontWeight.Black, fontSize = 14.sp)
+                                        Text(String.format(Locale("tr"), "Net Alacak: %,.0f TL (%s Komisyon Kesildi)", netPayout, "${gd.managerCommissionPercent}%"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(2.dp))
+                            // Payments Progress
+                            Column {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Bu Ay Ödeyen Komşular", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("$currentRoundPaymentsCount / ${members.size} Ödeme", fontSize = 11.sp, fontWeight = FontWeight.Black)
+                                }
+                                LinearProgressIndicator(
+                                    progress = { if (members.isEmpty()) 0f else currentRoundPaymentsCount.toFloat() / members.size },
+                                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                                    color = Color(0xFF2E7D32)
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.1f))
+
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Button(
+                                onClick = { onViewDetailsClick(gd) },
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Icon(Icons.Filled.People, contentDescription = "Üyeler", modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Tüm Katılımcılar & Ödeme Tablosu", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            }
+
+                            if (currentRole.isManager && gd.isActive) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Button(
+                                        onClick = { viewModel.advanceGoldDay(gd) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp),
+                                        modifier = Modifier.height(30.dp)
+                                    ) {
+                                        Text("Sıradakine Devret", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+
+                                    IconButton(
+                                        onClick = { viewModel.deleteGoldDay(gd) },
+                                        modifier = Modifier.size(30.dp).background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f), CircleShape)
+                                    ) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "Kapat", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fun exportFinancialReportToPdf(
+    context: android.content.Context,
+    periodFilter: String,
+    totalIncome: Double,
+    totalExpenses: Double,
+    netBalance: Double,
+    expenses: List<com.example.data.Expense>,
+    decisions: List<com.example.data.Proposal>
+) {
+    try {
+        val pdfDocument = android.graphics.pdf.PdfDocument()
+        val pageInfo = android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, 1).create()
+        val page = pdfDocument.startPage(pageInfo)
+        val canvas = page.canvas
+
+        val paint = android.graphics.Paint()
+        val textPaint = android.graphics.Paint().apply {
+            color = android.graphics.Color.BLACK
+            textSize = 12f
+            isAntiAlias = true
+        }
+        val headerPaint = android.graphics.Paint().apply {
+            color = android.graphics.Color.DKGRAY
+            textSize = 18f
+            isFakeBoldText = true
+            isAntiAlias = true
+        }
+        val titlePaint = android.graphics.Paint().apply {
+            color = android.graphics.Color.BLACK
+            textSize = 14f
+            isFakeBoldText = true
+            isAntiAlias = true
+        }
+
+        var y = 50f
+        canvas.drawText("APARTMAN / SITE YONETIMI MALI RAPORU", 50f, y, headerPaint)
+        y += 40f
+
+        canvas.drawText("Rapor Periyodu: $periodFilter", 50f, y, titlePaint)
+        y += 25f
+        canvas.drawText("Tarih: " + java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault()).format(java.util.Date()), 50f, y, textPaint)
+        y += 40f
+
+        canvas.drawText("Ozet Mali Tablo:", 50f, y, titlePaint)
+        y += 20f
+        canvas.drawText("Toplam Aidat Geliri: %,.2f TL".format(totalIncome), 70f, y, textPaint)
+        y += 20f
+        canvas.drawText("Periyodik Giderler: -%,.2f TL".format(totalExpenses), 70f, y, textPaint)
+        y += 20f
+        canvas.drawText("Kasa Net Bakiye: %,.2f TL".format(netBalance), 70f, y, textPaint)
+        y += 40f
+
+        canvas.drawText("Yapilan Harcamalar (Gider Defteri):", 50f, y, titlePaint)
+        y += 25f
+        if (expenses.isEmpty()) {
+            canvas.drawText("- Bu donemde harcama yapilmamistir.", 70f, y, textPaint)
+            y += 20f
+        } else {
+            for (exp in expenses.take(15)) {
+                if (y > 750f) break
+                canvas.drawText("* ${exp.description} (${exp.category}): -%,.0f TL".format(exp.amount), 70f, y, textPaint)
+                y += 20f
+            }
+        }
+        y += 30f
+
+        canvas.drawText("Alinan Son Kararlar ve Oylamalar:", 50f, y, titlePaint)
+        y += 25f
+        val approvedDecisions = decisions.filter { it.isApproved }
+        if (approvedDecisions.isEmpty()) {
+            canvas.drawText("- Karar kaydi bulunmamaktadir.", 70f, y, textPaint)
+            y += 20f
+        } else {
+            for (p in approvedDecisions.take(8)) {
+                if (y > 800f) break
+                val status = if (p.isCompleted) "Kapandi" else "Aktif Oylamada"
+                canvas.drawText("* ${p.title} [$status] - Kabul: ${p.yesVotes} / Ret: ${p.noVotes}", 70f, y, textPaint)
+                y += 20f
+            }
+        }
+
+        pdfDocument.finishPage(page)
+
+        // Write PDF file
+        val cacheFile = java.io.File(context.cacheDir, "Mali_Rapor_$periodFilter.pdf")
+        val outputStream = java.io.FileOutputStream(cacheFile)
+        pdfDocument.writeTo(outputStream)
+        pdfDocument.close()
+        outputStream.close()
+
+        // Share PDF
+        val authority = "${context.packageName}.fileprovider"
+        val fileUri = androidx.core.content.FileProvider.getUriForFile(context, authority, cacheFile)
+
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(android.content.Intent.EXTRA_STREAM, fileUri)
+            putExtra(android.content.Intent.EXTRA_SUBJECT, "Apartman Yonetimi Mali Raporu - $periodFilter")
+            putExtra(android.content.Intent.EXTRA_TEXT, "Yonetim tarafindan olusturulan $periodFilter mali raporu ve alinan kararlar ekteki PDF belgesindedir.")
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(android.content.Intent.createChooser(intent, "Raporu Paylas"))
+    } catch (e: Exception) {
+        e.printStackTrace()
+        android.widget.Toast.makeText(context, "PDF Raporu olusturulurken bir hata olustu: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
+    }
+}
+
