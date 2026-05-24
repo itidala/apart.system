@@ -1,0 +1,43 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Tall Modern Apartment Block (Left) -->
+    <path
+        android:fillColor="#006C5B"
+        android:pathData="M34,30 h16 v42 h-16 z" />
+
+    <!-- Shorter Apartment Block (Right) -->
+    <path
+        android:fillColor="#004F42"
+        android:pathData="M54,42 h16 v30 h-16 z" />
+
+    <!-- Left Building Windows -->
+    <path
+        android:fillColor="#E1F5FE"
+        android:pathData="M38,36 h3 v3 h-3 z M43,36 h3 v3 h-3 z M38,44 h3 v3 h-3 z M43,44 h3 v3 h-3 z M38,52 h3 v3 h-3 z M43,52 h3 v3 h-3 z M38,60 h3 v3 h-3 z M43,60 h3 v3 h-3 z" />
+
+    <!-- Right Building Windows -->
+    <path
+        android:fillColor="#E1F5FE"
+        android:pathData="M58,48 h3 v3 h-3 z M63,48 h3 v3 h-3 z M58,56 h3 v3 h-3 z M63,56 h3 v3 h-3 z M58,64 h3 v3 h-3 z M63,64 h3 v3 h-3 z" />
+
+    <!-- Ground/Base Line -->
+    <path
+        android:fillColor="#00372E"
+        android:pathData="M24,72 h56 v3 h-56 z" />
+
+    <!-- Vote / Checkmark Badge at Bottom Center / Right overlapping -->
+    <!-- Circular Badge background -->
+    <path
+        android:fillColor="#52DDA0"
+        android:pathData="M 72 65 A 14 14 0 1 1 71.99 65 Z" />
+
+    <!-- Dynamic Modern Checkmark inside the green badge -->
+    <path
+        android:fillColor="#0B3029"
+        android:pathData="M66,65 l4,4 l8,-8 l-2.5,-2.5 l-5.5,5.5 l-1.5,-1.5 z" />
+
+</vector>
