@@ -158,6 +158,12 @@ object FirebaseSyncManager {
             // 7. Gold Day Sync
             syncGoldDays(db.goldDayDao(), db.goldDayMemberDao())
 
+            // 8. Registered Sites Sync
+            syncRegisteredSites(db.registeredSiteDao())
+
+            // 9. Registered Residents Sync
+            syncRegisteredResidents(db.registeredResidentDao())
+
             _syncStatus.value = "Eşitleme Tamamlandı"
             Log.d(TAG, "All tables synced successfully with Firestore!")
         } catch (e: Exception) {
@@ -185,7 +191,8 @@ object FirebaseSyncManager {
                 "period" to item.period,
                 "amount" to item.amount,
                 "isPaid" to item.isPaid,
-                "paymentDate" to item.paymentDate
+                "paymentDate" to item.paymentDate,
+                "siteCode" to item.siteCode
             )
             collection.document(item.id.toString()).set(map, SetOptions.merge()).await()
         }
@@ -202,7 +209,8 @@ object FirebaseSyncManager {
                 period = map["period"] as? String ?: "",
                 amount = (map["amount"] as? Number)?.toDouble() ?: 0.0,
                 isPaid = map["isPaid"] as? Boolean ?: false,
-                paymentDate = (map["paymentDate"] as? Number)?.toLong()
+                paymentDate = (map["paymentDate"] as? Number)?.toLong(),
+                siteCode = map["siteCode"] as? String ?: "PAPATYA123"
             )
             duesDao.insertDues(item)
         }
@@ -229,7 +237,8 @@ object FirebaseSyncManager {
                 "noVotes" to item.noVotes,
                 "isCompleted" to item.isCompleted,
                 "timestamp" to item.timestamp,
-                "isApproved" to item.isApproved
+                "isApproved" to item.isApproved,
+                "siteCode" to item.siteCode
             )
             pCollection.document(item.id.toString()).set(map, SetOptions.merge()).await()
         }
@@ -249,7 +258,8 @@ object FirebaseSyncManager {
                 noVotes = (map["noVotes"] as? Number)?.toInt() ?: 0,
                 isCompleted = map["isCompleted"] as? Boolean ?: false,
                 timestamp = (map["timestamp"] as? Number)?.toLong() ?: System.currentTimeMillis(),
-                isApproved = map["isApproved"] as? Boolean ?: true
+                isApproved = map["isApproved"] as? Boolean ?: true,
+                siteCode = map["siteCode"] as? String ?: "PAPATYA123"
             )
             proposalDao.insertProposal(item)
         }
@@ -315,7 +325,8 @@ object FirebaseSyncManager {
                 "amount" to item.amount,
                 "timestamp" to item.timestamp,
                 "isDonation" to item.isDonation,
-                "usedForFlatNo" to item.usedForFlatNo
+                "usedForFlatNo" to item.usedForFlatNo,
+                "siteCode" to item.siteCode
             )
             collection.document(item.id.toString()).set(map, SetOptions.merge()).await()
         }
@@ -331,7 +342,8 @@ object FirebaseSyncManager {
                 amount = (map["amount"] as? Number)?.toDouble() ?: 0.0,
                 timestamp = (map["timestamp"] as? Number)?.toLong() ?: System.currentTimeMillis(),
                 isDonation = map["isDonation"] as? Boolean ?: true,
-                usedForFlatNo = map["usedForFlatNo"] as? String
+                usedForFlatNo = map["usedForFlatNo"] as? String,
+                siteCode = map["siteCode"] as? String ?: "PAPATYA123"
             )
             kumbaraDao.insertTransaction(item)
         }
@@ -355,7 +367,8 @@ object FirebaseSyncManager {
                 "ownerName" to item.ownerName,
                 "ownerFlatNo" to item.ownerFlatNo,
                 "ownerContact" to item.ownerContact,
-                "timestamp" to item.timestamp
+                "timestamp" to item.timestamp,
+                "siteCode" to item.siteCode
             )
             collection.document(item.id.toString()).set(map, SetOptions.merge()).await()
         }
@@ -373,7 +386,8 @@ object FirebaseSyncManager {
                 ownerName = map["ownerName"] as? String ?: "",
                 ownerFlatNo = map["ownerFlatNo"] as? String ?: "",
                 ownerContact = map["ownerContact"] as? String ?: "",
-                timestamp = (map["timestamp"] as? Number)?.toLong() ?: System.currentTimeMillis()
+                timestamp = (map["timestamp"] as? Number)?.toLong() ?: System.currentTimeMillis(),
+                siteCode = map["siteCode"] as? String ?: "PAPATYA123"
             )
             sharedDao.insertSharedItem(item)
         }
@@ -393,7 +407,8 @@ object FirebaseSyncManager {
                 "description" to item.description,
                 "amount" to item.amount,
                 "category" to item.category,
-                "date" to item.date
+                "date" to item.date,
+                "siteCode" to item.siteCode
             )
             collection.document(item.id.toString()).set(map, SetOptions.merge()).await()
         }
@@ -407,7 +422,8 @@ object FirebaseSyncManager {
                 description = map["description"] as? String ?: "",
                 amount = (map["amount"] as? Number)?.toDouble() ?: 0.0,
                 category = map["category"] as? String ?: "Diğer",
-                date = (map["date"] as? Number)?.toLong() ?: System.currentTimeMillis()
+                date = (map["date"] as? Number)?.toLong() ?: System.currentTimeMillis(),
+                siteCode = map["siteCode"] as? String ?: "PAPATYA123"
             )
             expenseDao.insertExpense(item)
         }
@@ -433,7 +449,8 @@ object FirebaseSyncManager {
                 "currentRound" to item.currentRound,
                 "isActive" to item.isActive,
                 "managerCommissionPercent" to item.managerCommissionPercent,
-                "timestamp" to item.timestamp
+                "timestamp" to item.timestamp,
+                "siteCode" to item.siteCode
             )
             gdCollection.document(item.id.toString()).set(map, SetOptions.merge()).await()
 
@@ -466,7 +483,8 @@ object FirebaseSyncManager {
                 currentRound = (map["currentRound"] as? Number)?.toInt() ?: 1,
                 isActive = map["isActive"] as? Boolean ?: true,
                 managerCommissionPercent = (map["managerCommissionPercent"] as? Number)?.toDouble() ?: 0.0,
-                timestamp = (map["timestamp"] as? Number)?.toLong() ?: System.currentTimeMillis()
+                timestamp = (map["timestamp"] as? Number)?.toLong() ?: System.currentTimeMillis(),
+                siteCode = map["siteCode"] as? String ?: "PAPATYA123"
             )
             goldDayDao.insertGoldDay(item)
         }
@@ -485,6 +503,88 @@ object FirebaseSyncManager {
                 isPaidForCurrentRound = map["isPaidForCurrentRound"] as? Boolean ?: false
             )
             gdMemberDao.insertMember(m)
+        }
+    }
+
+    // ==========================================
+    // 8. Registered Sites Sync (SaaS Siteleri)
+    // ==========================================
+    private suspend fun syncRegisteredSites(siteDao: RegisteredSiteDao) {
+        val firestore = firestoreInstance ?: return
+        val collection = firestore.collection("registered_sites")
+
+        val localItems = siteDao.getAllSites().first()
+        for (item in localItems) {
+            val map = mapOf(
+                "id" to item.id,
+                "siteName" to item.siteName,
+                "siteCode" to item.siteCode,
+                "managerName" to item.managerName,
+                "managerPhone" to item.managerPhone,
+                "managerPassword" to item.managerPassword,
+                "flatCount" to item.flatCount,
+                "pricingPlan" to item.pricingPlan
+            )
+            collection.document(item.siteCode).set(map, SetOptions.merge()).await()
+        }
+
+        val snapshot = collection.get().await()
+        for (doc in snapshot.documents) {
+            val map = doc.data ?: continue
+            val siteCode = map["siteCode"] as? String ?: doc.id
+            if (siteCode.isBlank()) continue
+            val item = RegisteredSite(
+                id = (map["id"] as? Number)?.toInt() ?: 0,
+                siteName = map["siteName"] as? String ?: "",
+                siteCode = siteCode,
+                managerName = map["managerName"] as? String ?: "",
+                managerPhone = map["managerPhone"] as? String ?: "",
+                managerPassword = map["managerPassword"] as? String ?: "",
+                flatCount = (map["flatCount"] as? Number)?.toInt() ?: 12,
+                pricingPlan = map["pricingPlan"] as? String ?: "SaaS Planı"
+            )
+            siteDao.insertSite(item)
+        }
+    }
+
+    // ==========================================
+    // 9. Registered Residents Sync (Sakin Hesapları)
+    // ==========================================
+    private suspend fun syncRegisteredResidents(residentDao: RegisteredResidentDao) {
+        val firestore = firestoreInstance ?: return
+        val collection = firestore.collection("registered_residents")
+
+        val localItems = residentDao.getAllResidents().first()
+        for (item in localItems) {
+            val map = mapOf(
+                "id" to item.id,
+                "siteCode" to item.siteCode,
+                "flatNo" to item.flatNo,
+                "name" to item.name,
+                "phone" to item.phone,
+                "passwordCode" to item.passwordCode,
+                "isApproved" to item.isApproved
+            )
+            // Use unique key combining siteCode and phone to avoid collisions
+            val docId = "${item.siteCode}_${item.phone}"
+            collection.document(docId).set(map, SetOptions.merge()).await()
+        }
+
+        val snapshot = collection.get().await()
+        for (doc in snapshot.documents) {
+            val map = doc.data ?: continue
+            val phone = map["phone"] as? String ?: continue
+            val siteCode = map["siteCode"] as? String ?: continue
+            val item = RegisteredResident(
+                id = (map["id"] as? Number)?.toInt() ?: 0,
+                siteCode = siteCode,
+                flatNo = map["flatNo"] as? String ?: "",
+                name = map["name"] as? String ?: "",
+                phone = phone,
+                passwordCode = map["passwordCode"] as? String ?: "",
+                isApproved = map["isApproved"] as? Boolean ?: true
+            )
+            residentDao.insertResident(item)
         }
     }
 }

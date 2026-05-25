@@ -27,6 +27,7 @@ class Repository(private val db: AppDatabase) {
     val allExpenses: Flow<List<Expense>> = expenseDao.getAllExpenses()
 
     val allSites: Flow<List<RegisteredSite>> = registeredSiteDao.getAllSites()
+    val allResidents: Flow<List<RegisteredResident>> = registeredResidentDao.getAllResidents()
 
     suspend fun getSiteByCode(code: String): RegisteredSite? = withContext(Dispatchers.IO) {
         registeredSiteDao.getSiteByCode(code)

@@ -92,6 +92,7 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
 
     // Dialog & Sheet States
     var showRoleSelector by remember { mutableStateOf(false) }
+    var showSyncDetailsDialog by remember { mutableStateOf(false) }
     var showAiAssistantDialog by remember { mutableStateOf(false) }
     var showAddDuesDialog by remember { mutableStateOf(false) }
     var showBulkAddDuesDialog by remember { mutableStateOf(false) }
@@ -136,6 +137,30 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                         }
                     },
                     actions = {
+                        // Cloud Sync Status Action Button
+                        val isSyncError = syncStatus.contains("Hata") || syncStatus.contains("Başarısız")
+                        val isSyncSuccess = syncStatus.contains("Tamamlandı") || syncStatus.contains("Aktif")
+                        val syncIcon = if (isSyncError) Icons.Default.CloudOff
+                                       else if (syncStatus.contains("Eşitleniyor") || syncStatus.contains("kontrol")) Icons.Default.Sync
+                                       else Icons.Default.Cloud
+                        val syncColor = if (isSyncError) MaterialTheme.colorScheme.error
+                                        else if (isSyncSuccess) Color(0xFF4CAF50)
+                                        else MaterialTheme.colorScheme.outline
+
+                        IconButton(
+                            onClick = { showSyncDetailsDialog = true },
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .testTag("cloud_sync_status_button")
+                        ) {
+                            Icon(
+                                imageVector = syncIcon,
+                                contentDescription = "Eşitleme Durumu",
+                                tint = syncColor,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+
                         // Profile Switcher Box displaying active status with design-accurate initials avatar
                         val initials = currentRole.name.split(" ")
                             .filter { it.isNotEmpty() }
@@ -540,6 +565,106 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                         Toast.makeText(context, "Oturum Kapatıldı", Toast.LENGTH_SHORT).show()
                     },
                     onDismiss = { showRoleSelector = false }
+                )
+            }
+
+            // Cloud Sync Status Details Dialog
+            if (showSyncDetailsDialog) {
+                val isError = syncStatus.contains("Hata") || syncStatus.contains("Başarısız")
+                val isSuccess = syncStatus.contains("Tamamlandı") || syncStatus.contains("Aktif")
+                AlertDialog(
+                    onDismissRequest = { showSyncDetailsDialog = false },
+                    icon = {
+                        Icon(
+                            imageVector = if (isError) Icons.Default.CloudOff else Icons.Default.Cloud,
+                            contentDescription = null,
+                            tint = if (isError) MaterialTheme.colorScheme.error
+                                   else if (isSuccess) Color(0xFF4CAF50)
+                                   else MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.size(40.dp)
+                        )
+                    },
+                    title = { Text("Bulut Eşitleme Durumu", fontWeight = FontWeight.Bold) },
+                    text = {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Mevcut Durum:", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Card(
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (isError) MaterialTheme.colorScheme.errorContainer
+                                                         else if (isSuccess) Color(0xFFE8F5E9)
+                                                         else MaterialTheme.colorScheme.surfaceVariant
+                                    ),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = syncStatus,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isError) MaterialTheme.colorScheme.onErrorContainer
+                                                else if (isSuccess) Color(0xFF2E7D32)
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            
+                            Text(
+                                text = "Verileri Firestore'da Göremiyorum?",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            
+                            Text(
+                                text = "Eğer Firebase Firestore panelinizde henüz girilen kayıtları göremiyorsanız, büyük olasılıkla yeni oluşturduğunuz veritabanının Güvenlik Kuralları (Security Rules) varsayılan olarak yazma/okuma işlemlerini engelliyordur.",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            
+                            Spacer(modifier = Modifier.height(4.dp))
+                            
+                            Text(
+                                text = "Çözüm Adımları:",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                            
+                            Text(
+                                text = "1. Firebase Console > Firestore Database > Kurallar (Rules) sekmesine gidin.\n\n" +
+                                       "2. Kurallarınızı geçici olarak aşağıdaki şekilde değiştirip 'Yayınla' (Publish) butonuna tıklayın:\n\n" +
+                                       "rules_version = '2';\n" +
+                                       "service cloud.firestore {\n" +
+                                       "  match /databases/{database}/documents {\n" +
+                                       "    match /{document=**} {\n" +
+                                       "      allow read, write: if true;\n" +
+                                       "    }\n" +
+                                       "  }\n" +
+                                       "}\n\n" +
+                                       "3. Uygulamada yeni bir kayıt (örneğin yeni aidat, gider veya karar) oluşturduğunuzda, arka tarafta tüm veriler anında buluta senkronize edilecek ve Firestore panelinizde 'registered_residents', 'registered_sites' veya 'dues' vb. koleksiyonları otomatik olarak oluşarak verileriniz görünecektir.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                                    .padding(10.dp)
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showSyncDetailsDialog = false }) {
+                            Text("Anladım")
+                        }
+                    }
                 )
             }
 

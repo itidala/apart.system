@@ -169,6 +169,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 pricingPlan = pricingPlan
             )
             repository.insertSite(newSite)
+            triggerFirebaseSync()
             
             // Set session directly
             _currentRole.value = UserRole(
@@ -212,6 +213,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 passwordCode = passwordCode
             )
             repository.insertResident(newResident)
+            triggerFirebaseSync()
 
             _currentRole.value = UserRole(
                 name = name,

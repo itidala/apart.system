@@ -155,6 +155,9 @@ interface RegisteredResidentDao {
     @Query("SELECT * FROM registered_residents_table WHERE siteCode = :siteCode AND phone = :phone LIMIT 1")
     suspend fun getResidentByPhone(siteCode: String, phone: String): RegisteredResident?
 
+    @Query("SELECT * FROM registered_residents_table")
+    fun getAllResidents(): Flow<List<RegisteredResident>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertResident(resident: RegisteredResident): Long
 }
