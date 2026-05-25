@@ -51,7 +51,7 @@ data class GeminiCandidate(
 )
 
 interface GeminiApi {
-    @POST("v1beta/models/gemini-3.5-flash:generateContent")
+    @POST("v1beta/models/gemini-2.0-flash:generateContent")
     suspend fun generateContent(
         @Query("key") apiKey: String,
         @Body request: GeminiRequest
@@ -84,7 +84,7 @@ object GeminiManager {
      */
     fun hasValidKey(): Boolean {
         val key = try { BuildConfig.GEMINI_API_KEY } catch (e: Exception) { "" }
-        return !key.isNullOrBlank() && key != "MY_GEMINI_API_KEY"
+        return !key.isNullOrBlank() && key != "MY_GEMINI_API_KEY" && key != "placeholder_key"
     }
 
     /**
@@ -92,7 +92,7 @@ object GeminiManager {
      */
     suspend fun generate(prompt: String, systemPrompt: String? = null): Result<String> = withContext(Dispatchers.IO) {
         val apiKey = try { BuildConfig.GEMINI_API_KEY } catch (e: Exception) { "" }
-        if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") {
+        if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY" || apiKey == "placeholder_key") {
             return@withContext Result.failure(Exception("Gemini API anahtarı bulunamadı. Lütfen AI Studio panelinden veya .env dosyasından anahtarınızı giriniz."))
         }
 

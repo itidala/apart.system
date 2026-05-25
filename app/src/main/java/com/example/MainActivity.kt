@@ -1117,26 +1117,28 @@ fun DuesScreen(
                         onClick = onOpenAddDues,
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                         shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("add_item_action")
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = "Ekle", modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.Add, contentDescription = "Ekle", modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Aidat Ekle", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Aidat Ekle", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
 
                     Button(
                         onClick = onOpenBulkAddDues,
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary),
                         shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1.2f)
                             .testTag("bulk_add_action")
                     ) {
-                        Icon(Icons.Filled.Group, contentDescription = "Toplu Ekle", modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.Group, contentDescription = "Toplu Ekle", modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Toplu Aidat Tanımla", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Toplu Tanımla", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
             }
@@ -1252,6 +1254,7 @@ fun DuesScreen(
                 DuesCardItem(
                     dues = dues,
                     isManager = currentRole.isManager,
+                    currentFlatNo = currentRole.flatNo,
                     onStatusToggle = { viewModel.togglePaymentStatus(dues) },
                     onDelete = { viewModel.deleteDues(dues) },
                     onPayClicked = { onInitiatePayment(dues) }
@@ -1265,10 +1268,15 @@ fun DuesScreen(
 fun DuesCardItem(
     dues: Dues,
     isManager: Boolean,
+    currentFlatNo: String = "",
     onStatusToggle: () -> Unit,
     onDelete: () -> Unit,
     onPayClicked: () -> Unit
 ) {
+    // Anonim gösterim: Ödendi ise, yönetici değilse, kendi dairesi değilse gizle
+    val isAnonymous = dues.isPaid && !isManager && dues.flatNo != currentFlatNo
+    val displayName = if (isAnonymous) "Anonim Sakin" else dues.tenantName
+    val displayFlatNo = if (isAnonymous) "Daire **" else dues.flatNo
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
@@ -1299,25 +1307,38 @@ fun DuesCardItem(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                            .background(
+                                if (isAnonymous) MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)
+                                else MaterialTheme.colorScheme.surfaceVariant
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            dues.flatNo.replace("Daire ", ""),
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        if (isAnonymous) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = "Gizli",
+                                tint = MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else {
+                            Text(
+                                displayFlatNo.replace("Daire ", ""),
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                     Column {
                         Text(
-                            text = dues.tenantName,
+                            text = displayName,
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = if (isAnonymous) MaterialTheme.colorScheme.onSurfaceVariant
+                                    else MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = dues.flatNo,
+                            text = displayFlatNo,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2435,12 +2456,26 @@ fun ManagementScreen(
 
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         if (member.isPaidForCurrentRound) {
-                                            Surface(shape = CircleShape, color = Color(0xFFE8F5E9)) {
-                                                Text("Ödedi", fontSize = 9.sp, color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                            Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFE8F5E9)) {
+                                                Text("✓ Ödedi", fontSize = 9.sp, color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                                             }
                                         } else {
-                                            Surface(shape = CircleShape, color = Color(0xFFFFEBEE)) {
+                                            Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFFFEBEE)) {
                                                 Text("Bekliyor", fontSize = 9.sp, color = Color(0xFFC62828), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                            }
+                                        }
+
+                                        // Sakin kendi ödenmemiş kaydını görebilir ve ödeyebilir
+                                        if (!currentRole.isManager && gdSelected.isActive &&
+                                            member.flatNo == currentRole.flatNo && !member.isPaidForCurrentRound) {
+                                            Button(
+                                                onClick = { viewModel.toggleMemberGoldPayment(member) },
+                                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                                shape = RoundedCornerShape(6.dp),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(26.dp)
+                                            ) {
+                                                Text("Öde", fontSize = 9.sp, fontWeight = FontWeight.Black)
                                             }
                                         }
 
@@ -3194,11 +3229,12 @@ fun BudgetAndReportSection(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary),
                     shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Filled.Share, contentDescription = "PDF", modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.Share, contentDescription = "PDF", modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Detaylı PDF Rapor Al", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("PDF Rapor Al", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
 
                 if (currentRole.isManager) {
@@ -3206,11 +3242,12 @@ fun BudgetAndReportSection(
                         onClick = onAddExpenseClick,
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                         shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = "Ekle", modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Add, contentDescription = "Ekle", modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Harcama Kaydet", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Harcama Ekle", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
             }
@@ -3405,11 +3442,11 @@ fun KumbaraSection(
                                 enabled = balance >= duesItem.amount,
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32), disabledContainerColor = Color.LightGray),
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                             ) {
-                                Icon(Icons.Filled.CardGiftcard, contentDescription = "Kapa", modifier = Modifier.size(14.dp), tint = Color.White)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Kumbarayla Kapat", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Icon(Icons.Filled.CardGiftcard, contentDescription = "Kapa", modifier = Modifier.size(13.dp), tint = Color.White)
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text("Kumbarayla Öde", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             }
                         }
                     }
@@ -3454,7 +3491,7 @@ fun KumbaraSection(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            val msg = if (tx.isDonation) "Bağış Alındı: ${tx.donorName}" else "Borç Kapatıldı: ${tx.usedForFlatNo}"
+                            val msg = if (tx.isDonation) "Bağış Alındı: ${tx.donorName}" else if (currentRole.isManager) "Borç Kapatıldı: ${tx.usedForFlatNo}" else "Borç Kapatıldı: Daire **"
                             Text(msg, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                             Text(
                                 SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(tx.timestamp)),
@@ -3748,17 +3785,21 @@ fun GoldDaySection(
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.1f))
 
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Button(
                                 onClick = { onViewDetailsClick(gd) },
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                                 shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier.height(30.dp)
                             ) {
                                 Icon(Icons.Filled.People, contentDescription = "Üyeler", modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Tüm Katılımcılar & Ödeme Tablosu", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text("Ödeme Tablosu", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, maxLines = 1)
                             }
 
                             if (currentRole.isManager && gd.isActive) {
@@ -3767,10 +3808,10 @@ fun GoldDaySection(
                                         onClick = { viewModel.advanceGoldDay(gd) },
                                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                                         shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 14.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         modifier = Modifier.height(30.dp)
                                     ) {
-                                        Text("Sıradakine Devret", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        Text("Sonraki Tur", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                     }
 
                                     IconButton(
