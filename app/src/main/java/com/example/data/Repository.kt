@@ -15,6 +15,8 @@ class Repository(private val db: AppDatabase) {
     private val goldDayDao = db.goldDayDao()
     private val goldDayMemberDao = db.goldDayMemberDao()
     private val expenseDao = db.expenseDao()
+    private val registeredSiteDao = db.registeredSiteDao()
+    private val registeredResidentDao = db.registeredResidentDao()
 
     val allDues: Flow<List<Dues>> = duesDao.getAllDues()
     val allProposals: Flow<List<Proposal>> = proposalDao.getAllProposals()
@@ -23,6 +25,28 @@ class Repository(private val db: AppDatabase) {
     val allSharedItems: Flow<List<SharedItem>> = sharedItemDao.getAllSharedItems()
     val allGoldDays: Flow<List<GoldDay>> = goldDayDao.getAllGoldDays()
     val allExpenses: Flow<List<Expense>> = expenseDao.getAllExpenses()
+
+    val allSites: Flow<List<RegisteredSite>> = registeredSiteDao.getAllSites()
+
+    suspend fun getSiteByCode(code: String): RegisteredSite? = withContext(Dispatchers.IO) {
+        registeredSiteDao.getSiteByCode(code)
+    }
+
+    suspend fun insertSite(site: RegisteredSite) = withContext(Dispatchers.IO) {
+        registeredSiteDao.insertSite(site)
+    }
+
+    fun getResidentsBySite(siteCode: String): Flow<List<RegisteredResident>> {
+        return registeredResidentDao.getResidentsBySite(siteCode)
+    }
+
+    suspend fun getResidentByPhone(siteCode: String, phone: String): RegisteredResident? = withContext(Dispatchers.IO) {
+        registeredResidentDao.getResidentByPhone(siteCode, phone)
+    }
+
+    suspend fun insertResident(resident: RegisteredResident) = withContext(Dispatchers.IO) {
+        registeredResidentDao.insertResident(resident)
+    }
 
     suspend fun insertDues(dues: Dues) = withContext(Dispatchers.IO) {
         duesDao.insertDues(dues)

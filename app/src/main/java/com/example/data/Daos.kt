@@ -135,3 +135,27 @@ interface ExpenseDao {
     suspend fun deleteExpense(expense: Expense)
 }
 
+@Dao
+interface RegisteredSiteDao {
+    @Query("SELECT * FROM registered_sites_table")
+    fun getAllSites(): Flow<List<RegisteredSite>>
+
+    @Query("SELECT * FROM registered_sites_table WHERE siteCode = :code LIMIT 1")
+    suspend fun getSiteByCode(code: String): RegisteredSite?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSite(site: RegisteredSite): Long
+}
+
+@Dao
+interface RegisteredResidentDao {
+    @Query("SELECT * FROM registered_residents_table WHERE siteCode = :siteCode")
+    fun getResidentsBySite(siteCode: String): Flow<List<RegisteredResident>>
+
+    @Query("SELECT * FROM registered_residents_table WHERE siteCode = :siteCode AND phone = :phone LIMIT 1")
+    suspend fun getResidentByPhone(siteCode: String, phone: String): RegisteredResident?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertResident(resident: RegisteredResident): Long
+}
+

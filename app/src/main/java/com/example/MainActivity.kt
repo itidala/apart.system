@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -35,6 +36,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -59,8 +61,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MyApplicationTheme {
-                MainAppScreen()
+            val viewModel: MainViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+            val themeStyle by viewModel.themeStyle.collectAsStateWithLifecycle()
+            MyApplicationTheme(themeStyle = themeStyle) {
+                MainAppScreen(viewModel)
             }
         }
     }
@@ -68,170 +72,244 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainAppScreen() {
-    val viewModel: MainViewModel = viewModel()
+fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compose.viewModel()) {
     val context = LocalContext.current
 
     // Observe State Flows from ViewModel
     val currentRole by viewModel.currentRole.collectAsStateWithLifecycle()
     val duesList by viewModel.duesList.collectAsStateWithLifecycle()
     val proposalsList by viewModel.proposalsList.collectAsStateWithLifecycle()
+    val syncStatus by viewModel.firebaseSyncStatus.collectAsStateWithLifecycle()
+    
+    val aiResponse by viewModel.aiResponse.collectAsStateWithLifecycle()
+    val aiLoading by viewModel.aiLoading.collectAsStateWithLifecycle()
+    val aiError by viewModel.aiError.collectAsStateWithLifecycle()
+
+    val themeStyle by viewModel.themeStyle.collectAsStateWithLifecycle()
+    var showThemeSelector by remember { mutableStateOf(false) }
 
     var selectedTab by remember { mutableStateOf(0) } // 0: Aidat, 1: Oylamalar, 2: Yönetici/İlanlar
 
     // Dialog & Sheet States
     var showRoleSelector by remember { mutableStateOf(false) }
+    var showAiAssistantDialog by remember { mutableStateOf(false) }
     var showAddDuesDialog by remember { mutableStateOf(false) }
     var showBulkAddDuesDialog by remember { mutableStateOf(false) }
     var showCreateProposalDialog by remember { mutableStateOf(false) }
     var paymentDuesTarget by remember { mutableStateOf<Dues?>(null) } // For simulated credit card payment sheet
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Business,
-                            contentDescription = "App Logo",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(28.dp)
-                        )
-                        Column {
-                            Text(
-                                "PAPATYA SİTESİ",
-                                fontWeight = FontWeight.Bold,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                letterSpacing = 1.sp,
-                                fontSize = 10.sp
-                            )
-                            Text(
-                                "Hoş Geldin, ${currentRole.name}",
-                                fontWeight = FontWeight.ExtraBold,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontSize = 17.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    // Profile Switcher Box displaying active status with design-accurate initials avatar
-                    val initials = currentRole.name.split(" ")
-                        .filter { it.isNotEmpty() }
-                        .map { it.first().uppercase() }
-                        .joinToString("")
-                        .take(2)
+    val isLoggedIn by viewModel.isLoggedIn.collectAsStateWithLifecycle()
 
-                    Surface(
-                        onClick = { showRoleSelector = true },
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color.Transparent,
-                        modifier = Modifier
-                            .padding(end = 12.dp)
-                            .testTag("role_switcher_button")
-                    ) {
+    if (!isLoggedIn) {
+        AuthPortalScreen(viewModel)
+    } else {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            topBar = {
+                TopAppBar(
+                    title = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.End,
-                                modifier = Modifier.padding(vertical = 2.dp)
-                            ) {
+                            DaisyIllustration(
+                                size = 34.dp,
+                                modifier = Modifier.padding(end = 2.dp)
+                            )
+                            Column {
+                                Text(
+                                    "İTİDAL SYSTEM",
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    letterSpacing = 1.sp,
+                                    fontSize = 10.sp
+                                )
                                 Text(
                                     currentRole.name,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    currentRole.flatNo,
-                                    fontSize = 9.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer)
-                                    .padding(1.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = initials,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    fontWeight = FontWeight.ExtraBold,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontSize = 17.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
+                    },
+                    actions = {
+                        // Profile Switcher Box displaying active status with design-accurate initials avatar
+                        val initials = currentRole.name.split(" ")
+                            .filter { it.isNotEmpty() }
+                            .map { it.first().uppercase() }
+                            .joinToString("")
+                            .take(2)
+
+                        Surface(
+                            onClick = { showRoleSelector = true },
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.Transparent,
+                            modifier = Modifier
+                                .padding(end = 12.dp)
+                                .testTag("role_switcher_button")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.End,
+                                    modifier = Modifier.padding(vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        currentRole.name,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        currentRole.flatNo,
+                                        fontSize = 9.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primaryContainer)
+                                        .padding(1.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = initials,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        titleContentColor = MaterialTheme.colorScheme.onBackground
+                    )
+                )
+            },
+            bottomBar = {
+                NavigationBar(
+                    windowInsets = WindowInsets.navigationBars,
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f),
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .shadow(8.dp)
+                ) {
+                    NavigationBarItem(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        icon = {
+                            Icon(
+                                imageVector = if (selectedTab == 0) Icons.Filled.Receipt else Icons.Outlined.Receipt,
+                                contentDescription = "Aidatlar",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        label = { Text("Aidat", fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1) },
+                        modifier = Modifier.testTag("nav_dues")
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        icon = {
+                            Icon(
+                                imageVector = if (selectedTab == 1) Icons.Filled.HowToVote else Icons.Outlined.HowToVote,
+                                contentDescription = "Oylamalar",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        label = { Text("Karar", fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1) },
+                        modifier = Modifier.testTag("nav_proposals")
+                    )
+
+                    // CENTRAL GEMINI AI FLOATING ACTION BUTTON (SLIGHTLY LARGER & SHADOWED)
+                    Box(
+                        modifier = Modifier
+                            .weight(1.2f)
+                            .align(Alignment.CenterVertically),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        FilledIconButton(
+                            onClick = {
+                                viewModel.resetAiState()
+                                showAiAssistantDialog = true
+                            },
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .size(58.dp)
+                                .shadow(8.dp, CircleShape)
+                                .testTag("gemini_ai_central_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = "Yapay Zeka Asistanı",
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    titleContentColor = MaterialTheme.colorScheme.onBackground
-                )
-            )
-        },
-        bottomBar = {
-            NavigationBar(
-                windowInsets = WindowInsets.navigationBars,
-                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                modifier = Modifier.shadow(8.dp)
-            ) {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = {
-                        Icon(
-                            imageVector = if (selectedTab == 0) Icons.Filled.Receipt else Icons.Outlined.Receipt,
-                            contentDescription = "Aidatlar"
-                        )
-                    },
-                    label = { Text("Aidatlar", fontWeight = FontWeight.Medium, fontSize = 11.sp) },
-                    modifier = Modifier.testTag("nav_dues")
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = {
-                        Icon(
-                            imageVector = if (selectedTab == 1) Icons.Filled.HowToVote else Icons.Outlined.HowToVote,
-                            contentDescription = "Oylamalar"
-                        )
-                    },
-                    label = { Text("Kararlar", fontWeight = FontWeight.Medium, fontSize = 11.sp) },
-                    modifier = Modifier.testTag("nav_proposals")
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = {
-                        Icon(
-                            imageVector = if (selectedTab == 2) Icons.Filled.Poll else Icons.Outlined.Poll,
-                            contentDescription = "Yönetici & Duyurular"
-                        )
-                    },
-                    label = { Text("Yönetim", fontWeight = FontWeight.Medium, fontSize = 11.sp) },
-                    modifier = Modifier.testTag("nav_admin")
-                )
+
+                    NavigationBarItem(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        icon = {
+                            Icon(
+                                imageVector = if (selectedTab == 2) Icons.Filled.Poll else Icons.Outlined.Poll,
+                                contentDescription = "Yönetici & Duyurular",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        label = { Text("Yönetim", fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1) },
+                        modifier = Modifier.testTag("nav_admin")
+                    )
+
+                    NavigationBarItem(
+                        selected = false,
+                        onClick = { showThemeSelector = true },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.Palette,
+                                contentDescription = "Tema Değiştir",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        label = { Text("Tema", fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1) },
+                        modifier = Modifier.testTag("nav_theme")
+                    )
+                }
             }
-        }
     ) { innerPadding ->
+        val backgroundBrush = when (themeStyle) {
+            com.example.ui.theme.AppThemeStyle.LIGHT_OCEAN -> androidx.compose.ui.graphics.Brush.linearGradient(
+                colors = listOf(Color(0xFFEBF3FC), Color(0xFFCBE3FB))
+            )
+            com.example.ui.theme.AppThemeStyle.DARK_TWILIGHT -> androidx.compose.ui.graphics.Brush.linearGradient(
+                colors = listOf(Color(0xFF0A192F), Color(0xFF0F3057))
+            )
+            com.example.ui.theme.AppThemeStyle.PREMIUM_SUNSET -> androidx.compose.ui.graphics.Brush.linearGradient(
+                colors = listOf(Color(0xFFFFF8E1), Color(0xFFF3E5F5))
+            )
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(backgroundBrush)
                 .padding(innerPadding)
         ) {
             // Screen Transitions
@@ -266,19 +344,427 @@ fun MainAppScreen() {
                 }
             }
 
+            // Theme Selector Dialog
+            if (showThemeSelector) {
+                AlertDialog(
+                    onDismissRequest = { showThemeSelector = false },
+                    title = {
+                        Text(
+                            text = "Tema & Görünüm Seçimi",
+                            fontWeight = FontWeight.ExtraBold,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    },
+                    text = {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "Uygulamanın temasını dilediğiniz gibi değiştirerek İtidal System deneyimini zenginleştirin.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            // Theme Selection Options
+                            // Option 1: Light Ocean
+                            Card(
+                                onClick = {
+                                    viewModel.setThemeStyle(com.example.ui.theme.AppThemeStyle.LIGHT_OCEAN)
+                                    showThemeSelector = false
+                                },
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (themeStyle == com.example.ui.theme.AppThemeStyle.LIGHT_OCEAN)
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    else
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(
+                                    width = if (themeStyle == com.example.ui.theme.AppThemeStyle.LIGHT_OCEAN) 2.dp else 1.dp,
+                                    color = if (themeStyle == com.example.ui.theme.AppThemeStyle.LIGHT_OCEAN)
+                                        MaterialTheme.colorScheme.primary
+                                    else
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF0288D1))
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "🌊 Okyanus Esintisi",
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Göz alıcı mavi tonları ve duru tasarımlar.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Option 2: Twilight Dark
+                            Card(
+                                onClick = {
+                                    viewModel.setThemeStyle(com.example.ui.theme.AppThemeStyle.DARK_TWILIGHT)
+                                    showThemeSelector = false
+                                },
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (themeStyle == com.example.ui.theme.AppThemeStyle.DARK_TWILIGHT)
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    else
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(
+                                    width = if (themeStyle == com.example.ui.theme.AppThemeStyle.DARK_TWILIGHT) 2.dp else 1.dp,
+                                    color = if (themeStyle == com.example.ui.theme.AppThemeStyle.DARK_TWILIGHT)
+                                        MaterialTheme.colorScheme.primary
+                                    else
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF0A192F))
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "🌌 Derin Gece",
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Göz yormayan ve yüksek performanslı siyah-lacivert mod.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Option 3: Premium Sunset
+                            Card(
+                                onClick = {
+                                    viewModel.setThemeStyle(com.example.ui.theme.AppThemeStyle.PREMIUM_SUNSET)
+                                    showThemeSelector = false
+                                },
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (themeStyle == com.example.ui.theme.AppThemeStyle.PREMIUM_SUNSET)
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    else
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(
+                                    width = if (themeStyle == com.example.ui.theme.AppThemeStyle.PREMIUM_SUNSET) 2.dp else 1.dp,
+                                    color = if (themeStyle == com.example.ui.theme.AppThemeStyle.PREMIUM_SUNSET)
+                                        MaterialTheme.colorScheme.primary
+                                    else
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFFF6E40))
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "🌅 Günbatımı Esintisi",
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Sıcak turuncu ve lavanta tonlarıyla cam görünümlü lüks esinti.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showThemeSelector = false }) {
+                            Text("Kapat")
+                        }
+                    }
+                )
+            }
+
             // Role Selector Dialog
             if (showRoleSelector) {
                 RoleSelectionDialog(
-                    roles = viewModel.roles,
+                    roles = if (currentRole.siteCode == "PAPATYA123") viewModel.roles else listOf(currentRole),
                     selectedRole = currentRole,
                     onRoleSelected = {
                         viewModel.selectRole(it)
                         showRoleSelector = false
                         Toast.makeText(context, "${it.name} rolüne geçildi", Toast.LENGTH_SHORT).show()
                     },
+                    onLogout = {
+                        viewModel.logout()
+                        showRoleSelector = false
+                        Toast.makeText(context, "Oturum Kapatıldı", Toast.LENGTH_SHORT).show()
+                    },
                     onDismiss = { showRoleSelector = false }
                 )
             }
+
+            // Gemini Apartment AI Assistant Dialog
+            if (showAiAssistantDialog) {
+                var aiQuestion by remember { mutableStateOf("") }
+                
+                AlertDialog(
+                    onDismissRequest = { showAiAssistantDialog = false },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = "Gemini AI Asistanı",
+                            tint = Color(0xFF673AB7),
+                            modifier = Modifier.size(36.dp)
+                        )
+                    },
+                    title = {
+                        Text(
+                            text = "Site Yapay Zeka Asistanı",
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    },
+                    text = {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 480.dp)
+                        ) {
+                            Text(
+                                text = "İtidal System'in güncel aidat, bütçe, altın günleri, ilanlar ve oylama verilerini tarayarak sorularınızı yanıtlayan yapay zekalı asistan.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            // Suggestion micro-chips
+                            Text(
+                                text = "Hızlı Sorular:",
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            
+                            val suggestions = listOf(
+                                "Mali durum özeti çıkarır mısın?",
+                                "Ödenmeyen aidat durumları neler?",
+                                "Oylamalarda son durum nedir?",
+                                "Kumbarada ne kadar birikti?"
+                            )
+                            
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                items(suggestions) { query ->
+                                    Surface(
+                                        onClick = {
+                                            aiQuestion = query
+                                            viewModel.askGemini(query)
+                                        },
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                    ) {
+                                        Text(
+                                            text = query,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            // Chat output block
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                                    .padding(12.dp)
+                            ) {
+                                when {
+                                    aiLoading -> {
+                                        Column(
+                                            modifier = Modifier.fillMaxSize(),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            CircularProgressIndicator(
+                                                color = Color(0xFF673AB7),
+                                                strokeWidth = 3.dp,
+                                                modifier = Modifier.size(36.dp)
+                                            )
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Text(
+                                                text = "Veriler analiz ediliyor...",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    aiError != null -> {
+                                        Column(
+                                            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                                            verticalArrangement = Arrangement.Center,
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Warning,
+                                                contentDescription = "Hata",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(32.dp)
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = aiError ?: "",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.error,
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.padding(horizontal = 8.dp)
+                                            )
+                                        }
+                                    }
+                                    aiResponse != null -> {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .verticalScroll(rememberScrollState())
+                                        ) {
+                                            Text(
+                                                text = aiResponse ?: "",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                lineHeight = 20.sp
+                                            )
+                                        }
+                                    }
+                                    else -> {
+                                        Column(
+                                            modifier = Modifier.fillMaxSize(),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.ChatBubbleOutline,
+                                                contentDescription = "Sohbet",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                                modifier = Modifier.size(40.dp)
+                                            )
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Text(
+                                                text = "Sorunuzu yazıp gönderin veya hızlı sorulardan birine dokunun.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.padding(horizontal = 16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Input block
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = aiQuestion,
+                                    onValueChange = { aiQuestion = it },
+                                    placeholder = { Text("Asistana bir soru sorun...", fontSize = 13.sp) },
+                                    textStyle = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("ai_question_input"),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                
+                                Button(
+                                    onClick = {
+                                        if (aiQuestion.isNotBlank()) {
+                                            viewModel.askGemini(aiQuestion)
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF673AB7)
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    enabled = aiQuestion.isNotBlank() && !aiLoading,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("ai_send_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Send,
+                                        contentDescription = "Gönder",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {},
+                    dismissButton = {
+                        TextButton(
+                            onClick = { showAiAssistantDialog = false },
+                            modifier = Modifier.testTag("ai_close_button")
+                        ) {
+                            Text("Kapat")
+                        }
+                    }
+                )
+            }
+
+
 
             // Add Single Dues Dialog (Managers only)
             if (showAddDuesDialog) {
@@ -308,6 +794,7 @@ fun MainAppScreen() {
             // Create Proposal Dialog
             if (showCreateProposalDialog) {
                 CreateProposalDialog(
+                    viewModel = viewModel,
                     onConfirm = { title, desc ->
                         viewModel.createProposal(title, desc)
                         showCreateProposalDialog = false
@@ -333,6 +820,7 @@ fun MainAppScreen() {
                 )
             }
         }
+    }
     }
 }
 
@@ -616,14 +1104,9 @@ fun DuesScreen(
                         .fillMaxWidth()
                         .padding(vertical = 40.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.ContentPasteOff,
-                        contentDescription = "Boş",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(48.dp)
-                    )
+                    DaisyIllustration(size = 72.dp)
                     Text(
                         "Hiç borç kaydı bulunamadı.",
                         fontWeight = FontWeight.Bold,
@@ -1094,18 +1577,14 @@ fun VotingScreen(
                         .fillMaxWidth()
                         .padding(vertical = 40.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.HourglassEmpty,
-                        contentDescription = "Boş",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(48.dp)
-                    )
+                    DaisyIllustration(size = 72.dp)
                     Text(
                         "Yayınlanmış oylama bulunamadı.",
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
                     )
                 }
             }
@@ -1872,6 +2351,7 @@ fun RoleSelectionDialog(
     roles: List<UserRole>,
     selectedRole: UserRole,
     onRoleSelected: (UserRole) -> Unit,
+    onLogout: () -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -1891,7 +2371,7 @@ fun RoleSelectionDialog(
 
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.heightIn(max = 280.dp)
+                    modifier = Modifier.heightIn(max = 240.dp)
                 ) {
                     items(roles) { r ->
                         val isSelected = r.flatNo == selectedRole.flatNo
@@ -1937,6 +2417,26 @@ fun RoleSelectionDialog(
                             }
                         }
                     }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Button(
+                    onClick = onLogout,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Logout,
+                        contentDescription = "Oturumu Kapat",
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Oturumu Kapat / Çıkış Yap", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
             }
         },
@@ -2088,11 +2588,13 @@ fun BulkAddDuesDialog(
 
 @Composable
 fun CreateProposalDialog(
+    viewModel: MainViewModel,
     onConfirm: (String, String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var title by remember { mutableStateOf("") }
     var desc by remember { mutableStateOf("") }
+    var isAiGenerating by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2115,6 +2617,44 @@ fun CreateProposalDialog(
                     minLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                // Gemini AI drafting assistance trigger
+                Button(
+                    onClick = {
+                        if (title.isNotBlank() && desc.isNotBlank()) {
+                            isAiGenerating = true
+                            viewModel.generateRefinedProposal(title, desc) { refined ->
+                                desc = refined
+                                isAiGenerating = false
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF673AB7),
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    enabled = title.isNotBlank() && desc.isNotBlank() && !isAiGenerating,
+                    modifier = Modifier.fillMaxWidth().height(40.dp)
+                ) {
+                    if (isAiGenerating) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Yapay Zeka Metin Yazıyor...", fontSize = 12.sp)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = "AI Geliştir",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Yapay Zeka ile Resmi Açıklama Üret", fontSize = 12.sp)
+                    }
+                }
             }
         },
         confirmButton = {
@@ -2700,7 +3240,21 @@ fun KumbaraSection(
 
             if (unpaidDues.isEmpty()) {
                 item {
-                    Text("Borcu bulunan daire bulunmamaktadır. Harika!", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DaisyIllustration(size = 56.dp)
+                        Text(
+                            "Borcu bulunan daire bulunmamaktadır. Harika!",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             } else {
                 items(unpaidDues, key = { "unpaid_${it.id}" }) { duesItem ->
@@ -2745,7 +3299,21 @@ fun KumbaraSection(
 
         if (kumbaraTransactions.isEmpty()) {
             item {
-                Text("Henüz hareket kaydı bulunmamaktadır.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    DaisyIllustration(size = 64.dp)
+                    Text(
+                        "Henüz hareket kaydı bulunmamaktadır.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         } else {
             items(kumbaraTransactions, key = { "trans_${it.id}" }) { tx ->
@@ -2835,7 +3403,21 @@ fun SharedItemsSection(
 
         if (sharedItems.isEmpty()) {
             item {
-                Text("Yayınlanmış ilan bulunmamaktadır. Dairenizden ilk ilanı ekleyebilirsiniz!", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 12.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    DaisyIllustration(size = 72.dp)
+                    Text(
+                        "Yayınlanmış ilan bulunmamaktadır. Dairenizden ilk ilanı ekleyebilirsiniz!",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         } else {
             items(sharedItems, key = { "item_${it.id}" }) { itemVal ->
@@ -2956,7 +3538,21 @@ fun GoldDaySection(
 
         if (goldDays.isEmpty()) {
             item {
-                Text("Henüz başlamış bir altın günü grubu bulunmamaktadır.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 12.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    DaisyIllustration(size = 64.dp)
+                    Text(
+                        "Henüz başlamış bir altın günü grubu bulunmamaktadır.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         } else {
             items(goldDays, key = { "gd_${it.id}" }) { gd ->
@@ -3175,4 +3771,683 @@ fun exportFinancialReportToPdf(
         android.widget.Toast.makeText(context, "PDF Raporu olusturulurken bir hata olustu: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
     }
 }
+
+@Composable
+fun DaisyIllustration(modifier: Modifier = Modifier, size: androidx.compose.ui.unit.Dp = 80.dp) {
+    androidx.compose.foundation.Canvas(modifier = modifier.size(size)) {
+        val center = Offset(this.size.width / 2, this.size.height / 2)
+        val outerRadius = this.size.width * 0.4f
+        val petalWidth = this.size.width * 0.12f
+        val petalHeight = this.size.height * 0.28f
+        
+        val petalColor = Color(0xFFFFFDF8)
+        val petalBorderColor = Color(0xFFE5D5C5)
+        
+        // Draw 10 smooth petals around the yellow disc
+        for (i in 0 until 10) {
+            val deg = i * 36f
+            rotate(degrees = deg, pivot = center) {
+                drawOval(
+                    color = petalColor,
+                    topLeft = Offset(center.x - petalWidth, center.y - outerRadius * 0.9f),
+                    size = Size(petalWidth * 2, petalHeight)
+                )
+                drawOval(
+                    color = petalBorderColor,
+                    topLeft = Offset(center.x - petalWidth, center.y - outerRadius * 0.9f),
+                    size = Size(petalWidth * 2, petalHeight),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
+                )
+            }
+        }
+        
+        // Center disc (daisy center)
+        drawCircle(
+            color = Color(0xFFFFCA28), // sunshine yellow
+            radius = outerRadius * 0.45f,
+            center = center
+        )
+        drawCircle(
+            color = Color(0xFFF57F17), // amber border
+            radius = outerRadius * 0.45f,
+            center = center,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx())
+        )
+        // Two smiley eyes
+        val eyeRadius = 1.5.dp.toPx()
+        val eyeOffset = 3.5.dp.toPx()
+        drawCircle(
+            color = Color(0xFF3E2723),
+            radius = eyeRadius,
+            center = Offset(center.x - eyeOffset, center.y - 1.5.dp.toPx())
+        )
+        drawCircle(
+            color = Color(0xFF3E2723),
+            radius = eyeRadius,
+            center = Offset(center.x + eyeOffset, center.y - 1.5.dp.toPx())
+        )
+        // Cute smiling mouth
+        val mouthPath = androidx.compose.ui.graphics.Path().apply {
+            arcTo(
+                rect = androidx.compose.ui.geometry.Rect(
+                    left = center.x - 3.5.dp.toPx(),
+                    top = center.y - 1.dp.toPx(),
+                    right = center.x + 3.5.dp.toPx(),
+                    bottom = center.y + 4.dp.toPx()
+                ),
+                startAngleDegrees = 0f,
+                sweepAngleDegrees = 180f,
+                forceMoveTo = false
+            )
+        }
+        drawPath(
+            path = mouthPath,
+            color = Color(0xFF3E2723),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        )
+    }
+}
+
+val ColumnDarkCardColor = Color(0xFF1E293B)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AuthPortalScreen(
+    viewModel: MainViewModel
+) {
+    val loginError by viewModel.loginError.collectAsStateWithLifecycle()
+    var isRegisterMode by remember { mutableStateOf(false) }
+    var selectedRoleIsManager by remember { mutableStateOf(false) }
+
+    // Login fields
+    var siteCodeInput by remember { mutableStateOf("PAPATYA123") }
+    var phoneInput by remember { mutableStateOf("") }
+    var passwordInput by remember { mutableStateOf("") }
+
+    // Register fields (Manager)
+    var regSiteName by remember { mutableStateOf("") }
+    var regSiteCode by remember { mutableStateOf("") }
+    var regManagerName by remember { mutableStateOf("") }
+    var regManagerPhone by remember { mutableStateOf("") }
+    var regManagerPassword by remember { mutableStateOf("") }
+    var regFlatCount by remember { mutableStateOf("12") }
+    var regPricingSelected by remember { mutableStateOf("premium_monthly") }
+
+    // Register fields (Resident)
+    var regResSiteCode by remember { mutableStateOf("") }
+    var regResName by remember { mutableStateOf("") }
+    var regResPhone by remember { mutableStateOf("") }
+    var regResFlatNo by remember { mutableStateOf("Daire 1") }
+    var regResPassword by remember { mutableStateOf("") }
+
+    val context = LocalContext.current
+
+    val backgroundBrush = androidx.compose.ui.graphics.Brush.linearGradient(
+        colors = listOf(Color(0xFF0F172A), Color(0xFF1E293B))
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(backgroundBrush)
+            .padding(16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 480.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(80.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Apartment,
+                    contentDescription = "itidal logo",
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(44.dp)
+                )
+            }
+
+            Text(
+                "İTİDAL SYSTEM",
+                fontWeight = FontWeight.Black,
+                fontSize = 26.sp,
+                letterSpacing = 2.sp,
+                color = Color.White
+            )
+
+            Text(
+                "Modern Apartman & Site Yönetim Portalı",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.LightGray.copy(alpha = 0.8f),
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+
+            if (loginError != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Error,
+                            contentDescription = "Hata",
+                            tint = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Text(
+                            text = loginError ?: "",
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.08f)),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(modifier = Modifier.padding(4.dp)) {
+                    Button(
+                        onClick = { isRegisterMode = false; viewModel.clearLoginError() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (!isRegisterMode) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            contentColor = if (!isRegisterMode) MaterialTheme.colorScheme.onPrimary else Color.White
+                        ),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Giriş Yap", fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = { isRegisterMode = true; viewModel.clearLoginError() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isRegisterMode) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            contentColor = if (isRegisterMode) MaterialTheme.colorScheme.onPrimary else Color.White
+                        ),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Kayıt Ol", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            if (!isRegisterMode) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = ColumnDarkCardColor),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Text(
+                            "Kullanıcı Girişi",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = Color.White
+                        )
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Surface(
+                                onClick = { selectedRoleIsManager = false },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (!selectedRoleIsManager) MaterialTheme.colorScheme.primaryContainer else Color.White.copy(alpha = 0.05f),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(modifier = Modifier.padding(12.dp), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        "Sakin Girişi",
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (!selectedRoleIsManager) MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = { selectedRoleIsManager = true },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selectedRoleIsManager) MaterialTheme.colorScheme.primaryContainer else Color.White.copy(alpha = 0.05f),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(modifier = Modifier.padding(12.dp), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        "Yönetici Girişi",
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selectedRoleIsManager) MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = siteCodeInput,
+                            onValueChange = { siteCodeInput = it },
+                            label = { Text("Site / Bina Kodu") },
+                            placeholder = { Text("Örn: PAPATYA123") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.3f),
+                                focusedLabelColor = MaterialTheme.colorScheme.primary,
+                                unfocusedLabelColor = Color.LightGray,
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White
+                            ),
+                            leadingIcon = {
+                                Icon(Icons.Default.VpnKey, contentDescription = null, tint = Color.LightGray)
+                            }
+                        )
+
+                        OutlinedTextField(
+                            value = phoneInput,
+                            onValueChange = { phoneInput = it },
+                            label = { Text("Telefon Numarası") },
+                            placeholder = { Text("0555 XXXXXXX") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.3f),
+                                focusedLabelColor = MaterialTheme.colorScheme.primary,
+                                unfocusedLabelColor = Color.LightGray,
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White
+                            ),
+                            leadingIcon = {
+                                Icon(Icons.Default.Phone, contentDescription = null, tint = Color.LightGray)
+                            }
+                        )
+
+                        OutlinedTextField(
+                            value = passwordInput,
+                            onValueChange = { passwordInput = it },
+                            label = { Text("Giriş Şifresi / Pin") },
+                            placeholder = { Text("Yöneticiden alınan şifre") },
+                            singleLine = true,
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.3f),
+                                focusedLabelColor = MaterialTheme.colorScheme.primary,
+                                unfocusedLabelColor = Color.LightGray,
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White
+                            ),
+                            leadingIcon = {
+                                Icon(Icons.Default.Lock, contentDescription = null, tint = Color.LightGray)
+                            }
+                        )
+
+                        Button(
+                            onClick = {
+                                if (siteCodeInput.isBlank() || phoneInput.isBlank() || (selectedRoleIsManager && passwordInput.isBlank())) {
+                                    Toast.makeText(context, "Lütfen tüm alanları doldurun!", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    viewModel.loginUser(
+                                        siteCode = siteCodeInput,
+                                        phone = phoneInput,
+                                        passwordCode = passwordInput,
+                                        isManager = selectedRoleIsManager
+                                    )
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Giriş Yap", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        }
+                    }
+                }
+
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.05f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            "🚀 Pratik Demo Girişleri ( PAPATYA123 )",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            "Hesap yazmaya gerek kalmadan aşağıdaki butonlara basarak anında Papatya Sitesi demosunu açabilirsiniz:",
+                            fontSize = 11.sp,
+                            color = Color.LightGray
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Button(
+                                onClick = {
+                                    viewModel.loginUser("PAPATYA123", "05551111111", "", false)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text("Daire 1 Giriş", fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Button(
+                                onClick = {
+                                    viewModel.loginUser("PAPATYA123", "05551234567", "", true)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text("Yönetici Giriş", fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = ColumnDarkCardColor),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Text(
+                            "Hızlı Kayıt Paneli",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = Color.White
+                        )
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Surface(
+                                onClick = { selectedRoleIsManager = false },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (!selectedRoleIsManager) MaterialTheme.colorScheme.primaryContainer else Color.White.copy(alpha = 0.05f),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(modifier = Modifier.padding(12.dp), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        "Sakin Kaydı",
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (!selectedRoleIsManager) MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = { selectedRoleIsManager = true },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selectedRoleIsManager) MaterialTheme.colorScheme.primaryContainer else Color.White.copy(alpha = 0.05f),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(modifier = Modifier.padding(12.dp), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        "Yönetici Kaydı (SaaS)",
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selectedRoleIsManager) MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!selectedRoleIsManager) {
+                            OutlinedTextField(
+                                value = regResSiteCode,
+                                onValueChange = { regResSiteCode = it },
+                                label = { Text("Bina / Site Kodu (Yöneticinizden Alın)") },
+                                placeholder = { Text("Örn: YEŞİLKENT") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White, unfocusedTextColor = Color.White
+                                )
+                            )
+                            OutlinedTextField(
+                                value = regResName,
+                                onValueChange = { regResName = it },
+                                label = { Text("Adınız Soyadınız") },
+                                placeholder = { Text("Can Şahin") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White, unfocusedTextColor = Color.White
+                                )
+                            )
+                            OutlinedTextField(
+                                value = regResPhone,
+                                onValueChange = { regResPhone = it },
+                                label = { Text("Telefon Numaranız") },
+                                placeholder = { Text("0555XXXXXXX") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White, unfocusedTextColor = Color.White
+                                )
+                            )
+                            OutlinedTextField(
+                                value = regResFlatNo,
+                                onValueChange = { regResFlatNo = it },
+                                label = { Text("Daire / Kapı No") },
+                                placeholder = { Text("Daire 10") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White, unfocusedTextColor = Color.White
+                                )
+                            )
+                            OutlinedTextField(
+                                value = regResPassword,
+                                onValueChange = { regResPassword = it },
+                                label = { Text("İstediğiniz Giriş Şifresi") },
+                                placeholder = { Text("Şifrenizi Girin") },
+                                singleLine = true,
+                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White, unfocusedTextColor = Color.White
+                                )
+                            )
+
+                            Button(
+                                onClick = {
+                                    if (regResSiteCode.isBlank() || regResName.isBlank() || regResPhone.isBlank() || regResPassword.isBlank()) {
+                                        Toast.makeText(context, "Lütfen tüm alanları doldurun!", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        viewModel.registerResident(
+                                            siteCode = regResSiteCode,
+                                            name = regResName,
+                                            phone = regResPhone,
+                                            flatNo = regResFlatNo,
+                                            passwordCode = regResPassword,
+                                            onSuccess = {
+                                                Toast.makeText(context, "Sakin Kaydınız Başarıyla Oluşturuldu!", Toast.LENGTH_LONG).show()
+                                            }
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("Sakin Olarak Kaydol ve Giriş Yap", fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            Text(
+                                "Faturalandırma Planı Seçin:",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Card(
+                                    onClick = { regPricingSelected = "premium_monthly" },
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (regPricingSelected == "premium_monthly") MaterialTheme.colorScheme.primaryContainer else Color.White.copy(alpha = 0.05f)
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Text("SaaS Planı", fontWeight = FontWeight.Black, fontSize = 11.sp, color = if(regPricingSelected == "premium_monthly") MaterialTheme.colorScheme.onPrimaryContainer else Color.White)
+                                        Text("299 TL / Ay\nİlk Ay Ücretsiz!", fontSize = 10.sp, color = if(regPricingSelected == "premium_monthly") MaterialTheme.colorScheme.onPrimaryContainer else Color.LightGray)
+                                    }
+                                }
+                                Card(
+                                    onClick = { regPricingSelected = "flat_monthly" },
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (regPricingSelected == "flat_monthly") MaterialTheme.colorScheme.primaryContainer else Color.White.copy(alpha = 0.05f)
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Text("Daire Bazlı", fontWeight = FontWeight.Black, fontSize = 11.sp, color = if(regPricingSelected == "flat_monthly") MaterialTheme.colorScheme.onPrimaryContainer else Color.White)
+                                        Text("5 TL / Daire-Ay\nAidattan Pay Al!", fontSize = 10.sp, color = if(regPricingSelected == "flat_monthly") MaterialTheme.colorScheme.onPrimaryContainer else Color.LightGray)
+                                    }
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = regSiteName,
+                                onValueChange = { regSiteName = it },
+                                label = { Text("Site / Apartman İsmi") },
+                                placeholder = { Text("Yeşilkent Sitesi") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White, unfocusedTextColor = Color.White
+                                )
+                            )
+                            OutlinedTextField(
+                                value = regSiteCode,
+                                onValueChange = { regSiteCode = it },
+                                label = { Text("İstediğiniz Site Kodu (Girişler İçin)") },
+                                placeholder = { Text("Örn: YESILKENT") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White, unfocusedTextColor = Color.White
+                                )
+                            )
+                            OutlinedTextField(
+                                value = regManagerName,
+                                onValueChange = { regManagerName = it },
+                                label = { Text("Yönetici Ad Soyad") },
+                                placeholder = { Text("Hasan Koç") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White, unfocusedTextColor = Color.White
+                                )
+                            )
+                            OutlinedTextField(
+                                value = regManagerPhone,
+                                onValueChange = { regManagerPhone = it },
+                                label = { Text("Yönetici Telefon Numarası") },
+                                placeholder = { Text("0555XXXXXXX") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White, unfocusedTextColor = Color.White
+                                )
+                            )
+                            OutlinedTextField(
+                                value = regManagerPassword,
+                                onValueChange = { regManagerPassword = it },
+                                label = { Text("Yönetici Giriş Şifresi") },
+                                placeholder = { Text("Güvenli bir şifre girin") },
+                                singleLine = true,
+                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White, unfocusedTextColor = Color.White
+                                )
+                            )
+                            OutlinedTextField(
+                                value = regFlatCount,
+                                onValueChange = { regFlatCount = it },
+                                label = { Text("Binadaki Toplam Daire Sayısı") },
+                                placeholder = { Text("12") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White, unfocusedTextColor = Color.White
+                                )
+                            )
+
+                            Button(
+                                onClick = {
+                                    val countVal = regFlatCount.toIntOrNull() ?: 12
+                                    if (regSiteName.isBlank() || regSiteCode.isBlank() || regManagerName.isBlank() || regManagerPhone.isBlank() || regManagerPassword.isBlank()) {
+                                        Toast.makeText(context, "Lütfen tüm yönetici ve site alanlarını doldurun!", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        viewModel.registerSite(
+                                            siteName = regSiteName,
+                                            siteCode = regSiteCode,
+                                            managerName = regManagerName,
+                                            managerPhone = regManagerPhone,
+                                            managerPassword = regManagerPassword,
+                                            flatCount = countVal,
+                                            pricingPlan = regPricingSelected,
+                                            onSuccess = {
+                                                Toast.makeText(context, "Site ve Yönetici Kaydı Oluşturuldu!", Toast.LENGTH_LONG).show()
+                                            }
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("Kampanyalı Başlat (Yönetici Girişi)", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 

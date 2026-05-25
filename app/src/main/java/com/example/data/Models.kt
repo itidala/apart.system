@@ -11,7 +11,8 @@ data class Dues(
     val period: String, // e.g., "Mayıs 2026"
     val amount: Double,
     val isPaid: Boolean,
-    val paymentDate: Long? = null
+    val paymentDate: Long? = null,
+    val siteCode: String = "PAPATYA123"
 )
 
 @Entity(tableName = "proposal_table")
@@ -25,7 +26,8 @@ data class Proposal(
     val noVotes: Int = 0,
     val isCompleted: Boolean = false,
     val timestamp: Long = System.currentTimeMillis(),
-    val isApproved: Boolean = true // If true, visible on the board. Resident submits can start as false.
+    val isApproved: Boolean = true, // If true, visible on the board. Resident submits can start as false.
+    val siteCode: String = "PAPATYA123"
 )
 
 @Entity(tableName = "user_vote_table")
@@ -50,7 +52,8 @@ data class KumbaraTransaction(
     val amount: Double,
     val timestamp: Long = System.currentTimeMillis(),
     val isDonation: Boolean = true, // true if incoming, false if outgoing (to pay an unpaid due)
-    val usedForFlatNo: String? = null
+    val usedForFlatNo: String? = null,
+    val siteCode: String = "PAPATYA123"
 )
 
 @Entity(tableName = "shared_item_table")
@@ -63,7 +66,8 @@ data class SharedItem(
     val ownerName: String,
     val ownerFlatNo: String,
     val ownerContact: String,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val siteCode: String = "PAPATYA123"
 )
 
 @Entity(tableName = "gold_day_table")
@@ -76,7 +80,8 @@ data class GoldDay(
     val currentRound: Int = 1,
     val isActive: Boolean = true,
     val managerCommissionPercent: Double = 0.0,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val siteCode: String = "PAPATYA123"
 )
 
 @Entity(tableName = "gold_day_member_table")
@@ -95,5 +100,29 @@ data class Expense(
     val description: String,
     val amount: Double,
     val category: String, // "Bakım Onarım", "Temizlik", "Peyzaj", "Fatura", "Diğer"
-    val date: Long = System.currentTimeMillis()
+    val date: Long = System.currentTimeMillis(),
+    val siteCode: String = "PAPATYA123"
+)
+
+@Entity(tableName = "registered_sites_table")
+data class RegisteredSite(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val siteName: String,
+    val siteCode: String,
+    val managerName: String,
+    val managerPhone: String,
+    val managerPassword: String,
+    val flatCount: Int,
+    val pricingPlan: String = "Mobil Deneme Sürümü"
+)
+
+@Entity(tableName = "registered_residents_table")
+data class RegisteredResident(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val siteCode: String,
+    val flatNo: String,
+    val name: String,
+    val phone: String,
+    val passwordCode: String,
+    val isApproved: Boolean = true
 )

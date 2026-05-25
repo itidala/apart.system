@@ -1,6 +1,6 @@
 {
-  "name": "Site Yönetimi",
-  "description": "Apartman ve site sakinleri ile yöneticileri için dijital aidat takip, talep oluşturma ve oylama platformu.",
+  "name": "İtidal System",
+  "description": "Premium aidat takip, talep oluşturma, oylama ve apartman yönetim platformu.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

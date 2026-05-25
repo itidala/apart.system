@@ -11,30 +11,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
-private val DarkColorScheme =
-  darkColorScheme(
-    primary = Color(0xFF9ECAFF),
-    onPrimary = Color(0xFF003258),
-    primaryContainer = Color(0xFF00497D),
-    onPrimaryContainer = Color(0xFFD1E4FF),
-    secondary = Color(0xFFBBC7DB),
-    onSecondary = Color(0xFF253140),
-    secondaryContainer = Color(0xFF3B4858),
-    onSecondaryContainer = Color(0xFFD7E3F7),
-    tertiary = Color(0xFFD6BEE5),
-    onTertiary = Color(0xFF3B294C),
-    tertiaryContainer = Color(0xFF533F64),
-    onTertiaryContainer = Color(0xFFF0DBFF),
-    background = Color(0xFF1A1C1E),
-    onBackground = Color(0xFFE2E2E6),
-    surface = Color(0xFF1A1C1E),
-    onSurface = Color(0xFFE2E2E6),
-    surfaceVariant = Color(0xFF43474E),
-    onSurfaceVariant = Color(0xFFC3C7D0),
-    outline = Color(0xFF8D9199)
-  )
+enum class AppThemeStyle {
+    LIGHT_OCEAN,    // Disney/Luca Vibrant Light Ocean Theme (Sky blue backdrop, turquoise, clear cards)
+    DARK_TWILIGHT,  // Deep Sea Dark Navy Theme (Luca deep indigo, glowing elements)
+    PREMIUM_SUNSET  // Magical Sunset & Violet Gold Theme (Frosted glass effects, warm warm coral violet)
+}
 
-private val LightColorScheme =
+private val OceanLightColorScheme =
   lightColorScheme(
     primary = PrimaryHighDensity,
     onPrimary = OnPrimaryHighDensity,
@@ -60,23 +43,65 @@ private val LightColorScheme =
     onErrorContainer = OnErrorContainerHighDensity
   )
 
+private val TwilightDarkColorScheme =
+  darkColorScheme(
+    primary = Color(0xFF64FFDA),       // Luminous tropical sea turquoise
+    onPrimary = Color(0xFF00251A),
+    primaryContainer = Color(0xFF004D40),
+    onPrimaryContainer = Color(0xFFE0F2F1),
+    secondary = Color(0xFF4FC3F7),     // Luminous clear summer sky
+    onSecondary = Color(0xFF002F4C),
+    secondaryContainer = Color(0xFF004C6D),
+    onSecondaryContainer = Color(0xFFB3E5FC),
+    tertiary = Color(0xFFFFB74D),      // Magical sandy sunset gold
+    onTertiary = Color(0xFF5D4037),
+    tertiaryContainer = Color(0xFF8D6E63),
+    onTertiaryContainer = Color(0xFFFFE0B2),
+    background = Color(0xFF0A192F),    // Intense deep sea dark navy (Luca twilight)
+    onBackground = Color(0xFFF1F5F9),
+    surface = Color(0xFF112240),       // Polished navy deep-sea card paper
+    onSurface = Color(0xFFE2E8F0),
+    surfaceVariant = Color(0xFF233554), // Subtle variant layout slate
+    onSurfaceVariant = Color(0xFF94A3B8),
+    outline = Color(0xFF334155)
+  )
+
+private val SunsetPremiumColorScheme =
+  lightColorScheme(
+    primary = Color(0xFFFF6E40),       // Warm sunset orange
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFFFE0B2), // Cozy warm sunset glow
+    onPrimaryContainer = Color(0xFFE65100),
+    secondary = Color(0xFF7C4DFF),     // Disney magical Royal Violet
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFEDE7F6),
+    onSecondaryContainer = Color(0xFF311B92),
+    tertiary = Color(0xFFFFB74D),
+    onTertiary = Color(0xFFFFFFFF),
+    background = Color(0xFFFFF8E1),    // Soft golden sand/cream background
+    onBackground = Color(0xFF4E342E),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF4E342E),
+    surfaceVariant = Color(0xFFFBE9E7),
+    onSurfaceVariant = Color(0xFF704F4F),
+    outline = Color(0xFFFFCC80),
+    error = Color(0xFFE53935),
+    errorContainer = Color(0xFFFFEBEE),
+    onErrorContainer = Color(0xFFC62828)
+  )
+
 @Composable
 fun MyApplicationTheme(
-  darkTheme: Boolean = isSystemInDarkTheme(),
-  // Set to false to prioritize our beautiful hand-curated High Density palette
-  dynamicColor: Boolean = false,
+  themeStyle: AppThemeStyle = AppThemeStyle.LIGHT_OCEAN,
   content: @Composable () -> Unit,
 ) {
   val colorScheme =
-    when {
-      dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-        val context = LocalContext.current
-        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-      }
-
-      darkTheme -> DarkColorScheme
-      else -> LightColorScheme
+    when (themeStyle) {
+      AppThemeStyle.LIGHT_OCEAN -> OceanLightColorScheme
+      AppThemeStyle.DARK_TWILIGHT -> TwilightDarkColorScheme
+      AppThemeStyle.PREMIUM_SUNSET -> SunsetPremiumColorScheme
     }
 
   MaterialTheme(colorScheme = colorScheme, typography = Typography, content = content)
 }
+

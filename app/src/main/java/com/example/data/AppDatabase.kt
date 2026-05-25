@@ -15,9 +15,11 @@ import androidx.room.RoomDatabase
         SharedItem::class,
         GoldDay::class,
         GoldDayMember::class,
-        Expense::class
+        Expense::class,
+        RegisteredSite::class,
+        RegisteredResident::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -30,6 +32,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun goldDayDao(): GoldDayDao
     abstract fun goldDayMemberDao(): GoldDayMemberDao
     abstract fun expenseDao(): ExpenseDao
+    abstract fun registeredSiteDao(): RegisteredSiteDao
+    abstract fun registeredResidentDao(): RegisteredResidentDao
 
     companion object {
         @Volatile
