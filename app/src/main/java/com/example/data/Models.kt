@@ -12,7 +12,8 @@ data class Dues(
     val amount: Double,
     val isPaid: Boolean,
     val paymentDate: Long? = null,
-    val siteCode: String = "PAPATYA123"
+    val siteCode: String = "PAPATYA123",
+    val reminderSent: Boolean = false
 )
 
 @Entity(tableName = "proposal_table")
@@ -124,5 +125,6 @@ data class RegisteredResident(
     val name: String,
     val phone: String,
     val passwordCode: String,
+    val isTenant: Boolean = false,
     val isApproved: Boolean = true
 )

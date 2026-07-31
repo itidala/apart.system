@@ -322,7 +322,7 @@ class Repository(private val db: AppDatabase) {
                 title = "Şarjlı Vidalama Seti (Bosh)",
                 description = "Taşınırken almıştım, şu an fazlalık durumda. Her parçası tam, kutusundadır. Birkaç kez kullanıldı.",
                 type = "Satılık",
-                priceText = "1.200 TL",
+                priceText = "Fiyat için iletişime geçiniz",
                 ownerName = "Ahmet Yılmaz",
                 ownerFlatNo = "Daire 1",
                 ownerContact = "0505 123 45 67"

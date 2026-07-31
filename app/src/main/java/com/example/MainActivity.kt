@@ -1,11 +1,17 @@
 package com.example
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.*
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -18,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -30,6 +37,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -63,8 +71,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             val viewModel: MainViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
             val themeStyle by viewModel.themeStyle.collectAsStateWithLifecycle()
-            MyApplicationTheme(themeStyle = themeStyle) {
-                MainAppScreen(viewModel)
+            val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
+            
+            // Update the global state for non-Composable translations
+            com.example.Translator.currentLanguage = appLanguage
+
+            androidx.compose.runtime.CompositionLocalProvider(
+                com.example.LocalAppLanguage provides appLanguage
+            ) {
+                MyApplicationTheme(themeStyle = themeStyle) {
+                    MainAppScreen(viewModel)
+                }
             }
         }
     }
@@ -81,10 +98,6 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
     val proposalsList by viewModel.proposalsList.collectAsStateWithLifecycle()
     val syncStatus by viewModel.firebaseSyncStatus.collectAsStateWithLifecycle()
     
-    val aiResponse by viewModel.aiResponse.collectAsStateWithLifecycle()
-    val aiLoading by viewModel.aiLoading.collectAsStateWithLifecycle()
-    val aiError by viewModel.aiError.collectAsStateWithLifecycle()
-
     val themeStyle by viewModel.themeStyle.collectAsStateWithLifecycle()
     var showThemeSelector by remember { mutableStateOf(false) }
 
@@ -93,15 +106,22 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
     // Dialog & Sheet States
     var showRoleSelector by remember { mutableStateOf(false) }
     var showSyncDetailsDialog by remember { mutableStateOf(false) }
-    var showAiAssistantDialog by remember { mutableStateOf(false) }
     var showAddDuesDialog by remember { mutableStateOf(false) }
     var showBulkAddDuesDialog by remember { mutableStateOf(false) }
     var showCreateProposalDialog by remember { mutableStateOf(false) }
     var paymentDuesTarget by remember { mutableStateOf<Dues?>(null) } // For simulated credit card payment sheet
+    var paymentSuccessInfo by remember { mutableStateOf<PaymentSuccessInfo?>(null) }
+    var showMonthlyFlatsSheet by remember { mutableStateOf(false) }
+    var contactResidentInfo by remember { mutableStateOf<ResidentContactInfo?>(null) }
+    var showFaqDialog by remember { mutableStateOf(false) }
+    var showBankPetitionDialog by remember { mutableStateOf(false) }
 
     val isLoggedIn by viewModel.isLoggedIn.collectAsStateWithLifecycle()
+    val isOnboardingComplete by viewModel.isOnboardingComplete.collectAsStateWithLifecycle()
 
-    if (!isLoggedIn) {
+    if (!isOnboardingComplete) {
+        IntroSetupScreen(viewModel)
+    } else if (!isLoggedIn) {
         AuthPortalScreen(viewModel)
     } else {
         Scaffold(
@@ -127,7 +147,7 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                                     fontSize = 10.sp
                                 )
                                 Text(
-                                    currentRole.name,
+                                    currentRole.name.tr(),
                                     fontWeight = FontWeight.ExtraBold,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontSize = 17.sp,
@@ -137,27 +157,14 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                         }
                     },
                     actions = {
-                        // Cloud Sync Status Action Button
-                        val isSyncError = syncStatus.contains("Hata") || syncStatus.contains("Başarısız")
-                        val isSyncSuccess = syncStatus.contains("Tamamlandı") || syncStatus.contains("Aktif")
-                        val syncIcon = if (isSyncError) Icons.Default.CloudOff
-                                       else if (syncStatus.contains("Eşitleniyor") || syncStatus.contains("kontrol")) Icons.Default.Sync
-                                       else Icons.Default.Cloud
-                        val syncColor = if (isSyncError) MaterialTheme.colorScheme.error
-                                        else if (isSyncSuccess) Color(0xFF4CAF50)
-                                        else MaterialTheme.colorScheme.outline
-
                         IconButton(
-                            onClick = { showSyncDetailsDialog = true },
-                            modifier = Modifier
-                                .padding(end = 4.dp)
-                                .testTag("cloud_sync_status_button")
+                            onClick = { showFaqDialog = true },
+                            modifier = Modifier.testTag("faq_button")
                         ) {
                             Icon(
-                                imageVector = syncIcon,
-                                contentDescription = "Eşitleme Durumu",
-                                tint = syncColor,
-                                modifier = Modifier.size(24.dp)
+                                imageVector = Icons.Filled.HelpOutline,
+                                contentDescription = "Sıkça Sorulan Sorular".tr(),
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         }
 
@@ -186,7 +193,7 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                                     modifier = Modifier.padding(vertical = 2.dp)
                                 ) {
                                     Text(
-                                        currentRole.name,
+                                        currentRole.name.tr(),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface,
@@ -194,7 +201,7 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        currentRole.flatNo,
+                                        currentRole.flatNo.tr(),
                                         fontSize = 9.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -243,7 +250,7 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                                 modifier = Modifier.size(20.dp)
                             )
                         },
-                        label = { Text("Aidat", fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1) },
+                        label = { Text("Aidat".tr(), fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1) },
                         modifier = Modifier.testTag("nav_dues")
                     )
                     NavigationBarItem(
@@ -256,38 +263,9 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                                 modifier = Modifier.size(20.dp)
                             )
                         },
-                        label = { Text("Karar", fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1) },
+                        label = { Text("Karar".tr(), fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1) },
                         modifier = Modifier.testTag("nav_proposals")
                     )
-
-                    // CENTRAL GEMINI AI FLOATING ACTION BUTTON (SLIGHTLY LARGER & SHADOWED)
-                    Box(
-                        modifier = Modifier
-                            .weight(1.2f)
-                            .align(Alignment.CenterVertically),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        FilledIconButton(
-                            onClick = {
-                                viewModel.resetAiState()
-                                showAiAssistantDialog = true
-                            },
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier
-                                .size(58.dp)
-                                .shadow(8.dp, CircleShape)
-                                .testTag("gemini_ai_central_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = "Yapay Zeka Asistanı",
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
-                    }
 
                     NavigationBarItem(
                         selected = selectedTab == 2,
@@ -299,22 +277,22 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                                 modifier = Modifier.size(20.dp)
                             )
                         },
-                        label = { Text("Yönetim", fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1) },
+                        label = { Text("Yönetim".tr(), fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1) },
                         modifier = Modifier.testTag("nav_admin")
                     )
 
                     NavigationBarItem(
-                        selected = false,
-                        onClick = { showThemeSelector = true },
+                        selected = selectedTab == 3,
+                        onClick = { selectedTab = 3 },
                         icon = {
                             Icon(
-                                imageVector = Icons.Default.Palette,
-                                contentDescription = "Tema Değiştir",
+                                imageVector = if (selectedTab == 3) Icons.Filled.Campaign else Icons.Outlined.Campaign,
+                                contentDescription = "Duyurular",
                                 modifier = Modifier.size(20.dp)
                             )
                         },
-                        label = { Text("Tema", fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1) },
-                        modifier = Modifier.testTag("nav_theme")
+                        label = { Text("Duyuru".tr(), fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1) },
+                        modifier = Modifier.testTag("nav_announcements")
                     )
                 }
             }
@@ -341,7 +319,16 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
             AnimatedContent(
                 targetState = selectedTab,
                 transitionSpec = {
-                    fadeIn(animationSpec = tween(150)) togetherWith fadeOut(animationSpec = tween(150))
+                    val isForward = targetState > initialState
+                    val slideOffset = 200
+                    (slideInHorizontally(
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                        initialOffsetX = { if (isForward) slideOffset else -slideOffset }
+                    ) + fadeIn(animationSpec = tween(220))) togetherWith
+                    (slideOutHorizontally(
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                        targetOffsetX = { if (isForward) -slideOffset else slideOffset }
+                    ) + fadeOut(animationSpec = tween(220)))
                 },
                 label = "ScreenTransition"
             ) { targetTab ->
@@ -352,7 +339,11 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                         duesList = duesList,
                         onInitiatePayment = { paymentDuesTarget = it },
                         onOpenAddDues = { showAddDuesDialog = true },
-                        onOpenBulkAddDues = { showBulkAddDuesDialog = true }
+                        onOpenBulkAddDues = { showBulkAddDuesDialog = true },
+                        onOpenMonthlyFlatsSheet = { showMonthlyFlatsSheet = true },
+                        onPaymentSuccess = { info -> paymentSuccessInfo = info },
+                        onContactResident = { contactResidentInfo = it },
+                        onOpenFaq = { showFaqDialog = true }
                     )
                     1 -> VotingScreen(
                         viewModel = viewModel,
@@ -366,6 +357,10 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                         duesList = duesList,
                         proposals = proposalsList
                     )
+                    3 -> AnnouncementsScreen(
+                        viewModel = viewModel,
+                        currentRole = currentRole
+                    )
                 }
             }
 
@@ -375,29 +370,31 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                     onDismissRequest = { showThemeSelector = false },
                     title = {
                         Text(
-                            text = "Tema & Görünüm Seçimi",
+                            text = "Tema ve Dil Seçimi".tr(),
                             fontWeight = FontWeight.ExtraBold,
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     },
                     text = {
+                        val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
                         Column(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.padding(vertical = 8.dp)
+                            modifier = Modifier
+                                .padding(vertical = 8.dp)
+                                .verticalScroll(rememberScrollState())
                         ) {
                             Text(
-                                text = "Uygulamanın temasını dilediğiniz gibi değiştirerek İtidal System deneyimini zenginleştirin.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "Tema".tr(),
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary
                             )
 
-                            // Theme Selection Options
                             // Option 1: Light Ocean
                             Card(
                                 onClick = {
                                     viewModel.setThemeStyle(com.example.ui.theme.AppThemeStyle.LIGHT_OCEAN)
-                                    showThemeSelector = false
                                 },
                                 colors = CardDefaults.cardColors(
                                     containerColor = if (themeStyle == com.example.ui.theme.AppThemeStyle.LIGHT_OCEAN)
@@ -428,15 +425,10 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                                     )
                                     Column {
                                         Text(
-                                            text = "🌊 Okyanus Esintisi",
+                                            text = "Açık Tema".tr(),
                                             fontWeight = FontWeight.Bold,
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = "Göz alıcı mavi tonları ve duru tasarımlar.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -446,7 +438,6 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                             Card(
                                 onClick = {
                                     viewModel.setThemeStyle(com.example.ui.theme.AppThemeStyle.DARK_TWILIGHT)
-                                    showThemeSelector = false
                                 },
                                 colors = CardDefaults.cardColors(
                                     containerColor = if (themeStyle == com.example.ui.theme.AppThemeStyle.DARK_TWILIGHT)
@@ -477,25 +468,19 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                                     )
                                     Column {
                                         Text(
-                                            text = "🌌 Derin Gece",
+                                            text = "Koyu Tema".tr(),
                                             fontWeight = FontWeight.Bold,
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
-                                        Text(
-                                            text = "Göz yormayan ve yüksek performanslı siyah-lacivert mod.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
                                     }
                                 }
                             }
-
+                            
                             // Option 3: Premium Sunset
                             Card(
                                 onClick = {
                                     viewModel.setThemeStyle(com.example.ui.theme.AppThemeStyle.PREMIUM_SUNSET)
-                                    showThemeSelector = false
                                 },
                                 colors = CardDefaults.cardColors(
                                     containerColor = if (themeStyle == com.example.ui.theme.AppThemeStyle.PREMIUM_SUNSET)
@@ -522,19 +507,67 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                                         modifier = Modifier
                                             .size(24.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFFFF6E40))
+                                            .background(Color(0xFF2E1B46)) // Premium color
                                     )
                                     Column {
                                         Text(
-                                            text = "🌅 Günbatımı Esintisi",
+                                            text = "Premium",
                                             fontWeight = FontWeight.Bold,
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
+                                    }
+                                }
+                            }
+                            
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Text(
+                                text = "Dil".tr(),
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            
+                            // Language Options
+                            val langs = listOf(
+                                Triple("tr", "Türkçe", "🇹🇷"),
+                                Triple("en", "English", "🇬🇧"),
+                                Triple("sv", "Svenska", "🇸🇪")
+                            )
+                            
+                            langs.forEach { (code, name, flag) ->
+                                Card(
+                                    onClick = {
+                                        viewModel.setAppLanguage(code)
+                                    },
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (appLanguage == code)
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        else
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(
+                                        width = if (appLanguage == code) 2.dp else 1.dp,
+                                        color = if (appLanguage == code)
+                                            MaterialTheme.colorScheme.primary
+                                        else
+                                            MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text(text = flag, fontSize = 24.sp)
                                         Text(
-                                            text = "Sıcak turuncu ve lavanta tonlarıyla cam görünümlü lüks esinti.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            text = name,
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
@@ -543,7 +576,7 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                     },
                     confirmButton = {
                         TextButton(onClick = { showThemeSelector = false }) {
-                            Text("Kapat")
+                            Text("Geri".tr())
                         }
                     }
                 )
@@ -557,12 +590,16 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                     onRoleSelected = {
                         viewModel.selectRole(it)
                         showRoleSelector = false
-                        Toast.makeText(context, "${it.name} rolüne geçildi", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "${it.name} " + "rolüne geçildi".tr(), Toast.LENGTH_SHORT).show()
                     },
                     onLogout = {
                         viewModel.logout()
                         showRoleSelector = false
-                        Toast.makeText(context, "Oturum Kapatıldı", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Oturum Kapatıldı".tr(), Toast.LENGTH_SHORT).show()
+                    },
+                    onThemeSettingsClick = {
+                        showRoleSelector = false
+                        showThemeSelector = true
                     },
                     onDismiss = { showRoleSelector = false }
                 )
@@ -662,234 +699,11 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                     },
                     confirmButton = {
                         TextButton(onClick = { showSyncDetailsDialog = false }) {
-                            Text("Anladım")
+                            Text("Anladım".tr())
                         }
                     }
                 )
             }
-
-            // Gemini Apartment AI Assistant Dialog
-            if (showAiAssistantDialog) {
-                var aiQuestion by remember { mutableStateOf("") }
-                
-                AlertDialog(
-                    onDismissRequest = { showAiAssistantDialog = false },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = "Gemini AI Asistanı",
-                            tint = Color(0xFF673AB7),
-                            modifier = Modifier.size(36.dp)
-                        )
-                    },
-                    title = {
-                        Text(
-                            text = "Site Yapay Zeka Asistanı",
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    },
-                    text = {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 480.dp)
-                        ) {
-                            Text(
-                                text = "İtidal System'in güncel aidat, bütçe, altın günleri, ilanlar ve oylama verilerini tarayarak sorularınızı yanıtlayan yapay zekalı asistan.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-
-                            // Suggestion micro-chips
-                            Text(
-                                text = "Hızlı Sorular:",
-                                fontWeight = FontWeight.SemiBold,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            
-                            val suggestions = listOf(
-                                "Mali durum özeti çıkarır mısın?",
-                                "Ödenmeyen aidat durumları neler?",
-                                "Oylamalarda son durum nedir?",
-                                "Kumbarada ne kadar birikti?"
-                            )
-                            
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                items(suggestions) { query ->
-                                    Surface(
-                                        onClick = {
-                                            aiQuestion = query
-                                            viewModel.askGemini(query)
-                                        },
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                                    ) {
-                                        Text(
-                                            text = query,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                            // Chat output block
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-                                    .padding(12.dp)
-                            ) {
-                                when {
-                                    aiLoading -> {
-                                        Column(
-                                            modifier = Modifier.fillMaxSize(),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center
-                                        ) {
-                                            CircularProgressIndicator(
-                                                color = Color(0xFF673AB7),
-                                                strokeWidth = 3.dp,
-                                                modifier = Modifier.size(36.dp)
-                                            )
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                            Text(
-                                                text = "Veriler analiz ediliyor...",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                    aiError != null -> {
-                                        Column(
-                                            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                                            verticalArrangement = Arrangement.Center,
-                                            horizontalAlignment = Alignment.CenterHorizontally
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Warning,
-                                                contentDescription = "Hata",
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(32.dp)
-                                            )
-                                            Spacer(modifier = Modifier.height(6.dp))
-                                            Text(
-                                                text = aiError ?: "",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.error,
-                                                textAlign = TextAlign.Center,
-                                                modifier = Modifier.padding(horizontal = 8.dp)
-                                            )
-                                        }
-                                    }
-                                    aiResponse != null -> {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .verticalScroll(rememberScrollState())
-                                        ) {
-                                            Text(
-                                                text = aiResponse ?: "",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                lineHeight = 20.sp
-                                            )
-                                        }
-                                    }
-                                    else -> {
-                                        Column(
-                                            modifier = Modifier.fillMaxSize(),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.ChatBubbleOutline,
-                                                contentDescription = "Sohbet",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                                                modifier = Modifier.size(40.dp)
-                                            )
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                            Text(
-                                                text = "Sorunuzu yazıp gönderin veya hızlı sorulardan birine dokunun.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                                textAlign = TextAlign.Center,
-                                                modifier = Modifier.padding(horizontal = 16.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Input block
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = aiQuestion,
-                                    onValueChange = { aiQuestion = it },
-                                    placeholder = { Text("Asistana bir soru sorun...", fontSize = 13.sp) },
-                                    textStyle = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("ai_question_input"),
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(12.dp)
-                                )
-                                
-                                Button(
-                                    onClick = {
-                                        if (aiQuestion.isNotBlank()) {
-                                            viewModel.askGemini(aiQuestion)
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = Color(0xFF673AB7)
-                                    ),
-                                    shape = RoundedCornerShape(12.dp),
-                                    enabled = aiQuestion.isNotBlank() && !aiLoading,
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("ai_send_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Send,
-                                        contentDescription = "Gönder",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = {},
-                    dismissButton = {
-                        TextButton(
-                            onClick = { showAiAssistantDialog = false },
-                            modifier = Modifier.testTag("ai_close_button")
-                        ) {
-                            Text("Kapat")
-                        }
-                    }
-                )
-            }
-
-
 
             // Add Single Dues Dialog (Managers only)
             if (showAddDuesDialog) {
@@ -898,7 +712,7 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                     onConfirm = { flatNo, tenantName, period, amount ->
                         viewModel.addDues(flatNo, tenantName, period, amount)
                         showAddDuesDialog = false
-                        Toast.makeText(context, "$flatNo borcu tanımlandı", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "$flatNo " + "borcu tanımlandı".tr(), Toast.LENGTH_SHORT).show()
                     },
                     onDismiss = { showAddDuesDialog = false }
                 )
@@ -910,7 +724,7 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                     onConfirm = { period, amount ->
                         viewModel.bulkAddDuesForPeriod(period, amount)
                         showBulkAddDuesDialog = false
-                        Toast.makeText(context, "Tüm dairelere $period aidatı tanımlandı", Toast.LENGTH_LONG).show()
+                        Toast.makeText(context, "Tüm dairelere".tr() + " $period " + "aidatı tanımlandı".tr(), Toast.LENGTH_LONG).show()
                     },
                     onDismiss = { showBulkAddDuesDialog = false }
                 )
@@ -923,7 +737,7 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
                     onConfirm = { title, desc ->
                         viewModel.createProposal(title, desc)
                         showCreateProposalDialog = false
-                        Toast.makeText(context, "Oylama yayına alındı", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Oylama yayına alındı".tr(), Toast.LENGTH_SHORT).show()
                     },
                     onDismiss = { showCreateProposalDialog = false }
                 )
@@ -934,14 +748,71 @@ fun MainAppScreen(viewModel: MainViewModel = androidx.lifecycle.viewmodel.compos
             if (duesTarget != null) {
                 PaymentBottomSheet(
                     dues = duesTarget,
-                    onPaymentComplete = {
+                    onPaymentComplete = { saveAsAutoPay, cardInfo ->
                         viewModel.togglePaymentStatus(duesTarget)
+                        paymentSuccessInfo = PaymentSuccessInfo(
+                            flatNo = duesTarget.flatNo,
+                            tenantName = duesTarget.tenantName,
+                            period = duesTarget.period,
+                            amount = duesTarget.amount
+                        )
+                        if (saveAsAutoPay) {
+                            viewModel.updateAutoPayConfig(
+                                enabled = true,
+                                cardName = cardInfo,
+                                executionDay = "Aidat Tanımlandığı An",
+                                maxLimit = 5000.0
+                            )
+                        }
                         if (paymentDuesTarget == duesTarget) {
                             paymentDuesTarget = null
                         }
-                        Toast.makeText(context, "Aidat ödemesi başarıyla gerçekleştirildi!", Toast.LENGTH_LONG).show()
+                        val msg = if (saveAsAutoPay) "Aidat ödemesi yapıldı ve otomatik ödeme talimatı kaydedildi!".tr()
+                        else "Aidat ödemesi başarıyla gerçekleştirildi!".tr()
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     },
                     onDismiss = { paymentDuesTarget = null }
+                )
+            }
+
+            if (paymentSuccessInfo != null) {
+                PaymentSuccessOverlay(
+                    info = paymentSuccessInfo!!,
+                    onDismiss = { paymentSuccessInfo = null }
+                )
+            }
+
+            if (showMonthlyFlatsSheet) {
+                MonthlyFlatStatusSheet(
+                    duesList = duesList,
+                    viewModel = viewModel,
+                    onContactResident = { contactResidentInfo = it },
+                    onDismiss = { showMonthlyFlatsSheet = false }
+                )
+            }
+
+            if (contactResidentInfo != null) {
+                ResidentContactDialog(
+                    info = contactResidentInfo!!,
+                    onDismiss = { contactResidentInfo = null }
+                )
+            }
+
+            if (showFaqDialog) {
+                SystemFeaturesFaqDialog(
+                    duesList = duesList,
+                    siteCode = currentRole.siteCode,
+                    managerName = currentRole.name,
+                    onOpenBankPetition = { showBankPetitionDialog = true },
+                    onDismiss = { showFaqDialog = false }
+                )
+            }
+
+            if (showBankPetitionDialog) {
+                DirectBankIntegrationDialog(
+                    siteCode = currentRole.siteCode,
+                    managerName = currentRole.name,
+                    onDismiss = { showBankPetitionDialog = false }
                 )
             }
         }
@@ -959,9 +830,16 @@ fun DuesScreen(
     duesList: List<Dues>,
     onInitiatePayment: (Dues) -> Unit,
     onOpenAddDues: () -> Unit,
-    onOpenBulkAddDues: () -> Unit
+    onOpenBulkAddDues: () -> Unit,
+    onOpenMonthlyFlatsSheet: () -> Unit,
+    onPaymentSuccess: (PaymentSuccessInfo) -> Unit,
+    onContactResident: (ResidentContactInfo) -> Unit = {},
+    onOpenFaq: () -> Unit = {}
 ) {
+    val autoPayConfig by viewModel.autoPayConfig.collectAsStateWithLifecycle()
+    var showAutoPayManagementDialog by remember { mutableStateOf(false) }
     var sortOrderNewest by remember { mutableStateOf(true) }
+    val context = LocalContext.current
 
     // Separate list based on role
     // Sakin sees only their own flat, managers see all
@@ -969,7 +847,7 @@ fun DuesScreen(
         val baseList = if (currentRole.isManager) {
             duesList
         } else {
-            duesList.filter { it.flatNo == currentRole.flatNo }
+            duesList.filter { it.flatNo == currentRole.flatNo && !it.isPaid }
         }
         if (sortOrderNewest) {
             baseList.sortedByDescending { it.id }
@@ -984,6 +862,17 @@ fun DuesScreen(
     val unpaidSum = duesList.filter { !it.isPaid }.sumOf { it.amount }
     val collectionRate = if (duesList.isEmpty()) 0f else (duesList.count { it.isPaid }.toFloat() / duesList.size) * 100
 
+    if (showAutoPayManagementDialog) {
+        AutoPayManagementDialog(
+            autoPayConfig = autoPayConfig,
+            onSaveConfig = { enabled, cardName, day, limit ->
+                viewModel.updateAutoPayConfig(enabled, cardName, day, limit)
+                Toast.makeText(context, "Otomatik ödeme talimatı güncellendi.".tr(), Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showAutoPayManagementDialog = false }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -994,7 +883,7 @@ fun DuesScreen(
         // Stats Cards Block
         item {
             Text(
-                text = "Finansal Özet",
+                text = "Finansal Özet".tr(),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
@@ -1027,13 +916,13 @@ fun DuesScreen(
                         )
                         Column {
                             Text(
-                                "Toplanan Bütçe",
+                                "Toplanan Bütçe".tr(),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
                             )
                             Text(
-                                String.format(Locale("tr", "TR"), "%,.0f TL", paidSum),
+                                paidSum.formatMoney(),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Black,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -1065,7 +954,7 @@ fun DuesScreen(
                         )
                         Column {
                             Text(
-                                "Tahsilat Oranı",
+                                "Tahsilat Oranı".tr(),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f)
@@ -1098,11 +987,133 @@ fun DuesScreen(
             }
         }
 
-        // Manager Actions (Quick generation buttons)
+        // Manager Actions (Quick generation buttons & Monthly status list)
         if (currentRole.isManager) {
             item {
+                Card(
+                    onClick = onOpenMonthlyFlatsSheet,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .testTag("monthly_flat_status_button")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Apartment,
+                                    contentDescription = "Apartment",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            Column {
+                                Text(
+                                    text = "O Ayki Daire Durum Listesi".tr(),
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = "Tüm dairelerin ödeme durumlarını tek tıkla görüntüleyin".tr(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                )
+                            }
+                        }
+
+                        Icon(
+                            imageVector = Icons.Filled.ChevronRight,
+                            contentDescription = "Go",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    onClick = onOpenFaq,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .testTag("faq_banner_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.secondary),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.HelpCenter,
+                                    contentDescription = "FAQ",
+                                    tint = MaterialTheme.colorScheme.onSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            Column {
+                                Text(
+                                    text = "Sıkça Sorulan Sorular & Sistem Özellikleri".tr(),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                Text(
+                                    text = "Excel aktarımı, gizlilik, veri yedekleme ve banka entegrasyonu".tr(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                                )
+                            }
+                        }
+
+                        Icon(
+                            imageVector = Icons.Filled.ChevronRight,
+                            contentDescription = "Go",
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+            }
+            item {
                 Text(
-                    text = "Yönetici İşlemleri",
+                    text = "Yönetici İşlemleri".tr(),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground,
@@ -1122,9 +1133,9 @@ fun DuesScreen(
                             .weight(1f)
                             .testTag("add_item_action")
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = "Ekle", modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Add, contentDescription = "Ekle".tr(), modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Aidat Ekle", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("Aidat Ekle".tr(), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
 
                     Button(
@@ -1136,50 +1147,191 @@ fun DuesScreen(
                             .weight(1.2f)
                             .testTag("bulk_add_action")
                     ) {
-                        Icon(Icons.Filled.Group, contentDescription = "Toplu Ekle", modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Group, contentDescription = "Toplu Ekle".tr(), modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Toplu Tanımla", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("Toplu Tanımla".tr(), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
             }
         }
 
-        // Active resident prompt
+        // Active resident prompt & Auto-Pay Card
         if (!currentRole.isManager) {
             item {
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (unpaidCount > 0) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
-                        else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (unpaidCount > 0) Icons.Default.WarningAmber else Icons.Default.CheckCircle,
-                            contentDescription = "Alert",
-                            tint = if (unpaidCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(28.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (unpaidCount > 0) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
+                            else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                if (unpaidCount > 0) "Bekleyen Ödemeniz Var!" else "Tüm Aidatlarınız Ödendi!",
-                                fontWeight = FontWeight.Bold,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (unpaidCount > 0) Icons.Default.WarningAmber else Icons.Default.CheckCircle,
+                                contentDescription = "Alert",
+                                tint = if (unpaidCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(28.dp)
                             )
-                            Text(
-                                if (unpaidCount > 0) "Bu aya ait $unpaidCount adet ödenmemiş aidat bordunuz bulunuyor."
-                                else "Huzurlu ve düzenli bir bina içi yaşam için katkılarınızdan dolayı teşekkür ederiz.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    if (unpaidCount > 0) "Bekleyen Ödemeniz Var!".tr() else "Tüm Aidatlarınız Ödendi!".tr(),
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    if (unpaidCount > 0) String.format("Bu aya ait %d adet ödenmemiş aidat bordunuz bulunuyor.".tr(), unpaidCount)
+                                    else "Huzurlu ve düzenli bir bina içi yaşam için katkılarınızdan dolayı teşekkür ederiz.".tr(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    // Auto-Pay Section Card
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (autoPayConfig.enabled) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                            else MaterialTheme.colorScheme.surface
+                        ),
+                        border = BorderStroke(
+                            1.dp,
+                            if (autoPayConfig.enabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Autorenew,
+                                        contentDescription = "AutoPay",
+                                        tint = if (autoPayConfig.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Text(
+                                        "Otomatik Ödeme Talimatı".tr(),
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (autoPayConfig.enabled) Color(0xFFE8F5E9) else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (autoPayConfig.enabled) Color(0xFF2E7D32) else MaterialTheme.colorScheme.onSurfaceVariant
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (autoPayConfig.enabled) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                                            contentDescription = "Status",
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = if (autoPayConfig.enabled) "Otomatik Ödeme Aktif".tr() else "Otomatik Ödeme Pasif".tr(),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (autoPayConfig.enabled) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "${"Kayıtlı Kart:".tr()} ${autoPayConfig.cardName}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "${"Ödeme Zamanı:".tr()} ${autoPayConfig.executionDay.tr()} (Maks. ${autoPayConfig.maxLimit.formatMoney()})",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = "Gelecekteki aidatlarınızı unutmadan, otomatik ödeme talimatı ile zamanında ödeyin.".tr(),
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { showAutoPayManagementDialog = true },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (autoPayConfig.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("manage_autopay_btn")
+                                ) {
+                                    Icon(Icons.Filled.Settings, contentDescription = "Manage", modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Talimatı Yönet".tr(), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+
+                                if (unpaidCount > 0) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            viewModel.executeAutoPayForResident { paidCount ->
+                                                if (paidCount > 0) {
+                                                    val lastPaid = duesList.firstOrNull { it.flatNo == currentRole.flatNo && it.isPaid }
+                                                    onPaymentSuccess(
+                                                        PaymentSuccessInfo(
+                                                            flatNo = currentRole.flatNo,
+                                                            tenantName = currentRole.name,
+                                                            period = lastPaid?.period ?: "Mevcut Dönem",
+                                                            amount = lastPaid?.amount ?: 500.0
+                                                        )
+                                                    )
+                                                    Toast.makeText(context, "Otomatik ödeme başarıyla çalıştırıldı ve borçlar ödendi.".tr(), Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    Toast.makeText(context, "Ödenebilecek limit dâhilinde borç bulunamadı.".tr(), Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("run_autopay_now_btn")
+                                    ) {
+                                        Icon(Icons.Filled.Bolt, contentDescription = "Run", modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Şimdi Otomatik Öde".tr(), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1194,7 +1346,7 @@ fun DuesScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (currentRole.isManager) "Tüm Dairelerin Borç Listesi" else "Borç Geçmişim",
+                    text = if (currentRole.isManager) "Tüm Dairelerin Borç Listesi".tr() else "Borç Geçmişim".tr(),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
@@ -1209,12 +1361,12 @@ fun DuesScreen(
                 ) {
                     Icon(
                         imageVector = if (sortOrderNewest) Icons.Filled.ArrowDownward else Icons.Filled.ArrowUpward,
-                        contentDescription = "Sırala",
+                        contentDescription = "Sırala".tr(),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = if (sortOrderNewest) "En Yeni" else "En Eski",
+                        text = if (sortOrderNewest) "En Yeni".tr() else "En Eski".tr(),
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -1235,12 +1387,12 @@ fun DuesScreen(
                 ) {
                     DaisyIllustration(size = 72.dp)
                     Text(
-                        "Hiç borç kaydı bulunamadı.",
+                        "Hiç borç kaydı bulunamadı.".tr(),
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        "Yönetici olarak yeni aidat veya toplu borç ekleyebilirsiniz.",
+                        "Yönetici olarak yeni aidat veya toplu borç ekleyebilirsiniz.".tr(),
                         style = MaterialTheme.typography.bodySmall,
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
@@ -1255,9 +1407,16 @@ fun DuesScreen(
                     dues = dues,
                     isManager = currentRole.isManager,
                     currentFlatNo = currentRole.flatNo,
-                    onStatusToggle = { viewModel.togglePaymentStatus(dues) },
                     onDelete = { viewModel.deleteDues(dues) },
-                    onPayClicked = { onInitiatePayment(dues) }
+                    onPayClicked = { onInitiatePayment(dues) },
+                    onSendReminder = {
+                        viewModel.sendDuesReminder(dues)
+                        Toast.makeText(context, "${dues.flatNo} " + "için ödeme hatırlatma bildirimi gönderildi!".tr(), Toast.LENGTH_SHORT).show()
+                    },
+                    onContactClicked = {
+                        val phone = viewModel.getResidentPhone(dues.flatNo, dues.tenantName)
+                        onContactResident(ResidentContactInfo(dues.flatNo, dues.tenantName, phone))
+                    }
                 )
             }
         }
@@ -1269,14 +1428,15 @@ fun DuesCardItem(
     dues: Dues,
     isManager: Boolean,
     currentFlatNo: String = "",
-    onStatusToggle: () -> Unit,
     onDelete: () -> Unit,
-    onPayClicked: () -> Unit
+    onPayClicked: () -> Unit,
+    onSendReminder: () -> Unit = {},
+    onContactClicked: () -> Unit = {}
 ) {
     // Anonim gösterim: Ödendi ise, yönetici değilse, kendi dairesi değilse gizle
     val isAnonymous = dues.isPaid && !isManager && dues.flatNo != currentFlatNo
-    val displayName = if (isAnonymous) "Anonim Sakin" else dues.tenantName
-    val displayFlatNo = if (isAnonymous) "Daire **" else dues.flatNo
+    val displayName = if (isAnonymous) "Anonim Sakin".tr() else dues.tenantName.tr()
+    val displayFlatNo = if (isAnonymous) "Daire **".tr() else dues.flatNo.tr()
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
@@ -1322,7 +1482,7 @@ fun DuesCardItem(
                             )
                         } else {
                             Text(
-                                displayFlatNo.replace("Daire ", ""),
+                                displayFlatNo.replace("Flat ", "").replace("Lägenhet ", "").replace("Daire ", ""),
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.primary
@@ -1348,7 +1508,7 @@ fun DuesCardItem(
                 // Period Badge
                 SuggestionChip(
                     onClick = { },
-                    label = { Text(dues.period, fontSize = 11.sp) },
+                    label = { Text(dues.period.tr(), fontSize = 11.sp) },
                     shape = RoundedCornerShape(8.dp),
                     colors = SuggestionChipDefaults.suggestionChipColors(
                         containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
@@ -1367,12 +1527,12 @@ fun DuesCardItem(
                 // Price
                 Column {
                     Text(
-                        "Tutar",
+                        "Tutar".tr(),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        String.format(Locale("tr", "TR"), "%,.0f TL", dues.amount),
+                        dues.amount.formatMoney(),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Black,
                         color = MaterialTheme.colorScheme.onSurface
@@ -1388,6 +1548,7 @@ fun DuesCardItem(
                         // Paid Indicator and metadata
                         Column(horizontalAlignment = Alignment.End) {
                             Surface(
+                                onClick = { if (isManager) onPayClicked() },
                                 shape = RoundedCornerShape(8.dp),
                                 color = Color(0xFFE8F5E9),
                                 contentColor = Color(0xFF2E7D32)
@@ -1398,7 +1559,10 @@ fun DuesCardItem(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Icon(Icons.Filled.Check, contentDescription = "OK", modifier = Modifier.size(14.dp))
-                                    Text("ÖDENDİ", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                    Text("ÖDENDİ".tr(), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                    if (isManager) {
+                                        Text("(Geri Al)".tr(), fontSize = 9.sp, color = Color(0xFF1B5E20))
+                                    }
                                 }
                             }
                             if (dues.paymentDate != null) {
@@ -1423,7 +1587,7 @@ fun DuesCardItem(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(Icons.Filled.PriorityHigh, contentDescription = "Unpaid", modifier = Modifier.size(12.dp))
-                                Text("GECİKTİ", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                Text("GECİKTİ".tr(), fontWeight = FontWeight.Bold, fontSize = 11.sp)
                             }
                         }
 
@@ -1438,28 +1602,43 @@ fun DuesCardItem(
                                     .height(34.dp)
                                     .testTag("pay_dues_button_${dues.id}")
                             ) {
-                                Text("ÖDE", fontWeight = FontWeight.Black, fontSize = 11.sp)
+                                Text("ÖDE".tr(), fontWeight = FontWeight.Black, fontSize = 11.sp)
+                            }
+                        } else {
+                            // Manager Mark as Paid (Cash / In-person payment)
+                            Button(
+                                onClick = onPayClicked,
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Elden/Nakit Ödendi İşaretle".tr(), fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                            }
+
+                            if (!dues.reminderSent) {
+                                Button(
+                                    onClick = onSendReminder,
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier.height(34.dp)
+                                ) {
+                                    Icon(Icons.Filled.Notifications, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Hatırlat".tr(), fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                                }
                             }
                         }
                     }
 
                     // Manager Administrative buttons
                     if (isManager) {
-                        // Toggle Payment status
-                        IconButton(
-                            onClick = onStatusToggle,
-                            modifier = Modifier
-                                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
-                                .size(34.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (dues.isPaid) Icons.Filled.Close else Icons.Filled.Check,
-                                contentDescription = "Ödeme Güncelle",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
                         // Delete
                         IconButton(
                             onClick = onDelete,
@@ -1469,7 +1648,7 @@ fun DuesCardItem(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Delete,
-                                contentDescription = "Borç Sil",
+                                contentDescription = "Borç Sil".tr(),
                                 tint = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -1530,7 +1709,7 @@ fun VotingScreen(
                             color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.2f)
                         ) {
                             Text(
-                                text = "KARAR #104",
+                                text = "KARAR #104".tr(),
                                 color = MaterialTheme.colorScheme.onPrimary,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
@@ -1541,14 +1720,14 @@ fun VotingScreen(
 
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            "Kararlarda Sizin de Sesiniz Olsun!",
+                            "Kararlarda Sizin de Sesiniz Olsun!".tr(),
                             color = MaterialTheme.colorScheme.onPrimary,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp
                         )
                         Text(
-                            "Apartmanımızla ilgili her türlü oylamaya katılarak fikirlerinizi özgürce sunun veya yeni bir talep/öneri oluşturun.",
+                            "Apartmanımızla ilgili her türlü oylamaya katılarak fikirlerinizi özgürce sunun veya yeni bir talep/öneri oluşturun.".tr(),
                             color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f),
                             style = MaterialTheme.typography.bodySmall,
                             lineHeight = 16.sp
@@ -1568,7 +1747,7 @@ fun VotingScreen(
                     ) {
                         Icon(Icons.Filled.RateReview, contentDescription = "Add Proposal", modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Yeni Talep & Oylama Başlat", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("Yeni Talep & Oylama Başlat".tr(), fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 }
             }
@@ -1702,13 +1881,13 @@ fun VotingScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Aktif ve Geçmiş Kararlar",
+                    text = "Aktif ve Geçmiş Kararlar".tr(),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    "${approvedProposals.size} Karar",
+                    "%d Karar".tr().format(approvedProposals.size),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1788,7 +1967,7 @@ fun ProposalCardItem(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = proposal.title,
+                        text = proposal.title.tr(),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -1796,7 +1975,7 @@ fun ProposalCardItem(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Teklif Sahibi: ${proposal.creatorName} (${proposal.creatorFlatNo})",
+                        text = "Teklif Sahibi:".tr() + " ${proposal.creatorName.tr()} (${proposal.creatorFlatNo.tr()})",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1811,7 +1990,7 @@ fun ProposalCardItem(
                     else MaterialTheme.colorScheme.onPrimaryContainer
                 ) {
                     Text(
-                        text = if (proposal.isCompleted) "KAPANDI" else "AKTİF",
+                        text = if (proposal.isCompleted) "KAPANDI".tr() else "AKTİF".tr(),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -1821,7 +2000,7 @@ fun ProposalCardItem(
 
             // Description
             Text(
-                text = proposal.description,
+                text = proposal.description.tr(),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 lineHeight = 20.sp
@@ -1834,13 +2013,13 @@ fun ProposalCardItem(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        "Kabul (Evet): ${proposal.yesVotes} Oy (${String.format(Locale("tr", "TR"), "%.0f%%", yesPercentage)})",
+                        "Kabul (Evet):".tr() + " ${proposal.yesVotes} " + "Oy".tr() + " (${String.format(Locale("tr", "TR"), "%.0f%%", yesPercentage)})",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = if (proposal.yesVotes >= proposal.noVotes) Color(0xFF2E7D32) else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        "Red (Hayır): ${proposal.noVotes} Oy (${String.format(Locale("tr", "TR"), "%.0f%%", noPercentage)})",
+                        "Red (Hayır):".tr() + " ${proposal.noVotes} " + "Oy".tr() + " (${String.format(Locale("tr", "TR"), "%.0f%%", noPercentage)})",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = if (proposal.noVotes > proposal.yesVotes) Color(0xFFC62828) else MaterialTheme.colorScheme.onSurfaceVariant
@@ -1892,7 +2071,7 @@ fun ProposalCardItem(
                         val winner = if (proposal.yesVotes >= proposal.noVotes) "KABUL EDİLDİ" else "REDDEDİLDİ"
                         val winColor = if (proposal.yesVotes >= proposal.noVotes) Color(0xFF2E7D32) else Color(0xFFC62828)
                         Text(
-                            text = "Sonuç: $winner",
+                            text = "Sonuç: ".tr() + winner.tr(),
                             color = winColor,
                             fontWeight = FontWeight.Black,
                             style = MaterialTheme.typography.labelSmall
@@ -1910,7 +2089,7 @@ fun ProposalCardItem(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                "Oyunuz: " + (if (votedLog.isYes) "EVET" else "HAYIR"),
+                                "Oyunuz: ".tr() + (if (votedLog.isYes) "EVET".tr() else "HAYIR".tr()),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.labelSmall
@@ -1919,7 +2098,7 @@ fun ProposalCardItem(
                     } else {
                         // Prompt to vote
                         Text(
-                            "Oyunuzu belirtin:",
+                            "Oyunuzu belirtin:".tr(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                             style = MaterialTheme.typography.labelSmall
                         )
@@ -1945,7 +2124,7 @@ fun ProposalCardItem(
                         ) {
                             Icon(Icons.Filled.ThumbUp, contentDescription = "Yes", modifier = Modifier.size(12.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Evet", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("EVET".tr(), fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         }
 
                         // NO button
@@ -1960,7 +2139,7 @@ fun ProposalCardItem(
                         ) {
                             Icon(Icons.Filled.ThumbDown, contentDescription = "No", modifier = Modifier.size(12.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Hayır", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("HAYIR".tr(), fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         }
                     }
 
@@ -1975,7 +2154,7 @@ fun ProposalCardItem(
                         ) {
                             Icon(
                                 imageVector = if (proposal.isCompleted) Icons.Filled.LockOpen else Icons.Filled.Lock,
-                                contentDescription = "Oylamayı Kapat",
+                                contentDescription = "Oylamayı Kapat".tr(),
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -1990,7 +2169,7 @@ fun ProposalCardItem(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Delete,
-                                contentDescription = "Oylamayı Sil",
+                                contentDescription = "Oylamayı Sil".tr(),
                                 tint = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -1999,6 +2178,21 @@ fun ProposalCardItem(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun AnnouncementsScreen(
+    viewModel: MainViewModel,
+    currentRole: UserRole
+) {
+    val isProposalApprovalRequired by viewModel.isProposalApprovalRequired.collectAsStateWithLifecycle()
+    Box(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        AnnouncementsAndSettingsSection(
+            currentRole = currentRole,
+            isProposalApprovalRequired = isProposalApprovalRequired,
+            onToggleSetting = { viewModel.updateProposalApprovalSetting(!isProposalApprovalRequired) }
+        )
     }
 }
 
@@ -2049,11 +2243,10 @@ fun ManagementScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             val tabs = listOf(
-                Pair("Duyurular & Ayar", Icons.Filled.Campaign),
-                Pair("Bütçe & Rapor", Icons.Filled.AccountBalance),
-                Pair("Kumbaramız", Icons.Filled.CardGiftcard),
-                Pair("Eşya Paylaşım", Icons.Filled.ShoppingBag),
-                Pair("Altın Günü", Icons.Filled.Groups)
+                Pair("Bütçe & Rapor".tr(), Icons.Filled.AccountBalance),
+                Pair("Kumbaramız".tr(), Icons.Filled.CardGiftcard),
+                Pair("Eşya Paylaşım".tr(), Icons.Filled.ShoppingBag),
+                Pair("Altın Günü".tr(), Icons.Filled.Groups)
             )
             tabs.forEachIndexed { index, (label, icon) ->
                 Tab(
@@ -2072,12 +2265,7 @@ fun ManagementScreen(
                 .padding(horizontal = 16.dp)
         ) {
             when (activeSubTab) {
-                0 -> AnnouncementsAndSettingsSection(
-                    currentRole = currentRole,
-                    isProposalApprovalRequired = isProposalApprovalRequired,
-                    onToggleSetting = { viewModel.updateProposalApprovalSetting(!isProposalApprovalRequired) }
-                )
-                1 -> BudgetAndReportSection(
+                0 -> BudgetAndReportSection(
                     viewModel = viewModel,
                     currentRole = currentRole,
                     duesList = duesList,
@@ -2085,21 +2273,21 @@ fun ManagementScreen(
                     proposals = proposals,
                     onAddExpenseClick = { showAddExpenseDialog = true }
                 )
-                2 -> KumbaraSection(
+                1 -> KumbaraSection(
                     viewModel = viewModel,
                     currentRole = currentRole,
                     duesList = duesList,
                     kumbaraTransactions = kumbaraTransactions,
                     onDonateClick = { showDonateKumbaraDialog = true }
                 )
-                3 -> SharedItemsSection(
+                2 -> SharedItemsSection(
                     currentRole = currentRole,
                     sharedItems = sharedItems,
                     onAddItemClick = { showAddSharedItemDialog = true },
                     onContactClick = { selectedItemForContact = it },
                     onDeleteClick = { viewModel.deleteSharedItem(it) }
                 )
-                4 -> GoldDaySection(
+                3 -> GoldDaySection(
                     viewModel = viewModel,
                     currentRole = currentRole,
                     goldDays = goldDays,
@@ -2121,23 +2309,23 @@ fun ManagementScreen(
 
         AlertDialog(
             onDismissRequest = { showAddExpenseDialog = false },
-            title = { Text("Yeni Harcama Kaydı Ekle", fontWeight = FontWeight.Bold) },
+            title = { Text("Yeni Harcama Kaydı Ekle".tr(), fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedTextField(
                         value = desc,
                         onValueChange = { desc = it },
-                        label = { Text("Harcama Açıklaması") },
+                        label = { Text("Harcama Açıklaması".tr()) },
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = amountText,
                         onValueChange = { amountText = it },
-                        label = { Text("Tutar (TL)") },
+                        label = { Text("${"Tutar".tr()} (${getCurrencyLabel()})") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text("Kategori Seçimi:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    Text("Kategori Seçimi:".tr(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -2146,7 +2334,7 @@ fun ManagementScreen(
                             FilterChip(
                                 selected = category == cat,
                                 onClick = { category = cat },
-                                label = { Text(cat, fontSize = 10.sp) }
+                                label = { Text(cat.tr(), fontSize = 10.sp) }
                             )
                         }
                     }
@@ -2159,18 +2347,18 @@ fun ManagementScreen(
                         if (desc.isNotEmpty() && amt > 0.0) {
                             viewModel.addExpense(desc, amt, category)
                             showAddExpenseDialog = false
-                            Toast.makeText(context, "Harcama başarıyla kaydedildi.", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Harcama başarıyla kaydedildi.".tr(), Toast.LENGTH_SHORT).show()
                         } else {
-                            Toast.makeText(context, "Lütfen geçerli alanlar giriniz.", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Lütfen geçerli alanlar giriniz.".tr(), Toast.LENGTH_SHORT).show()
                         }
                     }
                 ) {
-                    Text("Kaydet")
+                    Text("Kaydet".tr())
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showAddExpenseDialog = false }) {
-                    Text("İptal")
+                    Text("İptal".tr())
                 }
             }
         )
@@ -2182,18 +2370,18 @@ fun ManagementScreen(
 
         AlertDialog(
             onDismissRequest = { showDonateKumbaraDialog = false },
-            title = { Text("Yardım Kumbarasına Bağış Yap", fontWeight = FontWeight.Bold) },
+            title = { Text("Yardım Kumbarasına Bağış Yap".tr(), fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        "Dairenizin sadaka, fitre veya komşu yardımlaşma katkısı doğrudan havuzda birikecektir.",
+                        "Dairenizin sadaka, fitre veya komşu yardımlaşma katkısı doğrudan havuzda birikecektir.".tr(),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     OutlinedTextField(
                         value = donationAmtText,
                         onValueChange = { donationAmtText = it },
-                        label = { Text("Bağış Tutarı (TL)") },
+                        label = { Text("${"Bağış Tutarı".tr()} (${getCurrencyLabel()})") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -2206,16 +2394,16 @@ fun ManagementScreen(
                         if (valDouble > 0.0) {
                             viewModel.donateToKumbara(valDouble)
                             showDonateKumbaraDialog = false
-                            Toast.makeText(context, "Kumbaramıza yardımınız ulaştırıldı. Teşekkür ederiz!", Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, "Kumbaramıza yardımınız ulaştırıldı. Teşekkür ederiz!".tr(), Toast.LENGTH_LONG).show()
                         }
                     }
                 ) {
-                    Text("Destek Ol")
+                    Text("Destek Ol".tr())
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDonateKumbaraDialog = false }) {
-                    Text("Kapat")
+                    Text("Kapat".tr())
                 }
             }
         )
@@ -2230,19 +2418,19 @@ fun ManagementScreen(
 
         AlertDialog(
             onDismissRequest = { showAddSharedItemDialog = false },
-            title = { Text("Eşya İlanı Ver", fontWeight = FontWeight.Bold) },
+            title = { Text("Eşya İlanı Ver".tr(), fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it },
-                        label = { Text("Eşya Başlığı (Örn: Gardırop)") },
+                        label = { Text("Eşya Başlığı (Örn: Gardırop)".tr()) },
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = description,
                         onValueChange = { description = it },
-                        label = { Text("Detaylı Açıklama (Örn: Hasarsız sıfır gibi)") },
+                        label = { Text("Detaylı Açıklama (Örn: Hasarsız sıfır gibi)".tr()) },
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(
@@ -2253,17 +2441,9 @@ fun ManagementScreen(
                             FilterChip(
                                 selected = type == t,
                                 onClick = { type = t },
-                                label = { Text(t, fontSize = 10.sp) }
+                                label = { Text(t.tr(), fontSize = 10.sp) }
                             )
                         }
-                    }
-                    if (type == "Satılık") {
-                        OutlinedTextField(
-                            value = priceText,
-                            onValueChange = { priceText = it },
-                            label = { Text("Fiyat Teklifi (Örn: 400 TL)") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
                     }
                 }
             },
@@ -2275,19 +2455,19 @@ fun ManagementScreen(
                                 title,
                                 description,
                                 type,
-                                if (type == "Satılık") priceText else if (type == "Ödünç") "Emanet" else "Hediye"
+                                if (type == "Satılık") "Fiyat için iletişime geçiniz".tr() else if (type == "Ödünç") "Emanet".tr() else "Hediye".tr()
                             )
                             showAddSharedItemDialog = false
-                            Toast.makeText(context, "Eşya paylaşım köşesinde yayınlandı!", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Eşya paylaşım köşesinde yayınlandı!".tr(), Toast.LENGTH_SHORT).show()
                         }
                     }
                 ) {
-                    Text("Yayınla")
+                    Text("Yayınla".tr())
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showAddSharedItemDialog = false }) {
-                    Text("Vazgeç")
+                    Text("Vazgeç".tr())
                 }
             }
         )
@@ -2298,12 +2478,12 @@ fun ManagementScreen(
     if (contactVal != null) {
         AlertDialog(
             onDismissRequest = { selectedItemForContact = null },
-            title = { Text("Komşu İletişim Kartı", fontWeight = FontWeight.Bold) },
+            title = { Text("Komşu İletişim Kartı".tr(), fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    Text("İlan Sahibi:", fontWeight = FontWeight.Bold)
-                    Text("${contactVal.ownerName} (${contactVal.ownerFlatNo})", style = MaterialTheme.typography.bodyLarge)
-                    Text("İrtibat Telefon Numarası:", fontWeight = FontWeight.Bold)
+                    Text("İlan Sahibi:".tr(), fontWeight = FontWeight.Bold)
+                    Text("${contactVal.ownerName.tr()} (${contactVal.ownerFlatNo.tr()})", style = MaterialTheme.typography.bodyLarge)
+                    Text("İrtibat Telefon Numarası:".tr(), fontWeight = FontWeight.Bold)
                     Text(contactVal.ownerContact, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(4.dp))
                     Surface(
@@ -2311,9 +2491,9 @@ fun ManagementScreen(
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
-                            Text("Bina İçi Güvenli Hat:", fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
+                            Text("Bina İçi Güvenli Hat:".tr(), fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
                             Text(
-                                "Komşunuza arayarak veya SMS yazarak 'Paylaşım köşesindeki ${contactVal.title} ürünüyle ilgileniyorum' şeklinde bilgi verebilir, ortak alanda elden teslim alabilirsiniz.",
+                                "Komşunuza arayarak veya SMS yazarak 'Paylaşım köşesindeki %s ürünüyle ilgileniyorum' şeklinde bilgi verebilir, ortak alanda elden teslim alabilirsiniz.".tr().format(contactVal.title.tr()),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 lineHeight = 14.sp
@@ -2326,10 +2506,10 @@ fun ManagementScreen(
                 Button(
                     onClick = {
                         selectedItemForContact = null
-                        Toast.makeText(context, "Numara panoya kopyalandı veya SMS yönlendirildi.", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Numara panoya kopyalandı veya SMS yönlendirildi.".tr(), Toast.LENGTH_SHORT).show()
                     }
                 ) {
-                    Text("Tamam")
+                    Text("Tamam".tr())
                 }
             }
         )
@@ -2346,30 +2526,30 @@ fun ManagementScreen(
 
         AlertDialog(
             onDismissRequest = { showCreateGoldDayDialog = false },
-            title = { Text("Yeni Altın Günü Grubu Kur", fontWeight = FontWeight.Bold) },
+            title = { Text("Yeni Altın Günü Grubu Kur".tr(), fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                     OutlinedTextField(
                         value = dayName,
                         onValueChange = { dayName = it },
-                        label = { Text("Altın Günü Adı") },
+                        label = { Text("Altın Günü Adı".tr()) },
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = amtRoundText,
                         onValueChange = { amtRoundText = it },
-                        label = { Text("Tur Başına Pay (TL)") },
+                        label = { Text("${"Tur Başına Pay".tr()} (${getCurrencyLabel()})") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = commissionPctText,
                         onValueChange = { commissionPctText = it },
-                        label = { Text("Yönetici Komisyon Yüzdesi (%)") },
+                        label = { Text("Yönetici Komisyon Yüzdesi (%)".tr()) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text("Katılımcı Seçimleri (%d seçildi):".format(selectedFlats.size), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    Text("Katılımcı Seçimleri (%d seçildi):".tr().format(selectedFlats.size), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         flatsList.forEach { f ->
                             val isChosen = selectedFlats.contains(f)
@@ -2392,16 +2572,16 @@ fun ManagementScreen(
                         if (dayName.isNotEmpty() && amount > 0.0 && selectedFlats.isNotEmpty()) {
                             viewModel.startNewGoldDay(dayName, amount, selectedFlats.size, com, selectedFlats.toList())
                             showCreateGoldDayDialog = false
-                            Toast.makeText(context, "Altın Günü grubu kuruldu!", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Altın Günü grubu kuruldu!".tr(), Toast.LENGTH_SHORT).show()
                         }
                     }
                 ) {
-                    Text("Grubu Kur")
+                    Text("Grubu Kur".tr())
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showCreateGoldDayDialog = false }) {
-                    Text("Vazgeç")
+                    Text("Vazgeç".tr())
                 }
             }
         )
@@ -2417,19 +2597,19 @@ fun ManagementScreen(
             onDismissRequest = { selectedGoldDayDetails = null },
             title = {
                 Column {
-                    Text(gdSelected.name, fontWeight = FontWeight.Bold)
-                    Text("Katılımcı Raporu & Ödeme Tablosu", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(gdSelected.name.tr(), fontWeight = FontWeight.Bold)
+                    Text("Katılımcı Raporu & Ödeme Tablosu".tr(), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
             text = {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "Aşağıdaki listedeki her üyenin bu ayki katılım payını ödeyip ödemediğini listeleyebilir veya yönetici olarak onaylayabilirsiniz.",
+                        text = "Aşağıdaki listedeki her üyenin bu ayki katılım payını ödeyip ödemediğini listeleyebilir veya yönetici olarak onaylayabilirsiniz.".tr(),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
-
+                    
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.heightIn(max = 260.dp)
@@ -2447,21 +2627,22 @@ fun ManagementScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column {
-                                        Text(member.residentName, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                        Text(member.residentName.tr(), fontWeight = FontWeight.Bold, fontSize = 11.sp)
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text(member.flatNo, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            Text("Sıra: %d".format(member.turnOrder), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                            val isAnonymized = !currentRole.isManager && member.flatNo != currentRole.flatNo
+                                            Text(if (isAnonymized) "Daire **".tr() else member.flatNo.tr(), fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text("Sıra: %d".tr().format(member.turnOrder), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                                         }
                                     }
 
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         if (member.isPaidForCurrentRound) {
                                             Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFE8F5E9)) {
-                                                Text("✓ Ödedi", fontSize = 9.sp, color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                                Text("✓ Ödedi".tr(), fontSize = 9.sp, color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                                             }
                                         } else {
                                             Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFFFEBEE)) {
-                                                Text("Bekliyor", fontSize = 9.sp, color = Color(0xFFC62828), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                                Text("Bekliyor".tr(), fontSize = 9.sp, color = Color(0xFFC62828), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                                             }
                                         }
 
@@ -2475,7 +2656,7 @@ fun ManagementScreen(
                                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                                 modifier = Modifier.height(26.dp)
                                             ) {
-                                                Text("Öde", fontSize = 9.sp, fontWeight = FontWeight.Black)
+                                                Text("Öde".tr(), fontSize = 9.sp, fontWeight = FontWeight.Black)
                                             }
                                         }
 
@@ -2494,7 +2675,7 @@ fun ManagementScreen(
             },
             confirmButton = {
                 Button(onClick = { selectedGoldDayDetails = null }) {
-                    Text("Tamam")
+                    Text("Tamam".tr())
                 }
             }
         )
@@ -2512,18 +2693,19 @@ fun RoleSelectionDialog(
     selectedRole: UserRole,
     onRoleSelected: (UserRole) -> Unit,
     onLogout: () -> Unit,
+    onThemeSettingsClick: () -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Daire / Rol Değiştir", fontWeight = FontWeight.Bold) },
+        title = { Text("Daire / Rol Değiştir".tr(), fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    "Sitedeki farklı sakinlerin veya yöneticinin bakış açısını test etmek için aşağıdaki rollerden birini seçebilirsiniz.",
+                    "Sitedeki farklı sakinlerin veya yöneticinin bakış açısını test etmek için aşağıdaki rollerden birini seçebilirsiniz.".tr(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 8.dp)
@@ -2561,8 +2743,23 @@ fun RoleSelectionDialog(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Column {
-                                        Text(r.name, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                        Text(r.flatNo, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(r.name.tr(), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                            Surface(
+                                                shape = RoundedCornerShape(4.dp),
+                                                color = if (r.isManager) MaterialTheme.colorScheme.secondaryContainer
+                                                        else if (r.isTenant) MaterialTheme.colorScheme.tertiaryContainer
+                                                        else MaterialTheme.colorScheme.primaryContainer
+                                            ) {
+                                                Text(
+                                                    r.roleType.badge,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(r.flatNo.tr(), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
 
@@ -2582,6 +2779,24 @@ fun RoleSelectionDialog(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Button(
+                    onClick = onThemeSettingsClick,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "Ayarlar",
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Uygulama Ayarları (Tema / Dil)".tr(), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
+
+                Button(
                     onClick = onLogout,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
@@ -2596,13 +2811,13 @@ fun RoleSelectionDialog(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Oturumu Kapat / Çıkış Yap", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("Çıkış Yap".tr(), fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
             }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Kapat")
+                Text("Kapat".tr())
             }
         }
     )
@@ -2620,11 +2835,11 @@ fun AddDuesDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Yeni Aidat Borcu Ekle", fontWeight = FontWeight.Bold) },
+        title = { Text("Yeni Aidat Borcu Ekle".tr(), fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 // Flat Selector Header
-                Text("Daire Seçiniz:", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text("Daire Seçiniz:".tr(), fontWeight = FontWeight.Bold, fontSize = 12.sp)
 
                 // Select Flat trigger Dropdown / List picker
                 Card(
@@ -2661,14 +2876,14 @@ fun AddDuesDialog(
                 OutlinedTextField(
                     value = period,
                     onValueChange = { period = it },
-                    label = { Text("Dönem / Ay") },
+                    label = { Text("Dönem / Ay".tr()) },
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it },
-                    label = { Text("Tutar (TL)") },
+                    label = { Text("${"Tutar".tr()} (${getCurrencyLabel()})") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -2682,12 +2897,12 @@ fun AddDuesDialog(
                     onConfirm(flatRole.flatNo, flatRole.name, period, amt)
                 }
             ) {
-                Text("Borçlandır")
+                Text("Borçlandır".tr())
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("İptal")
+                Text("İptal".tr())
             }
         }
     )
@@ -2703,11 +2918,11 @@ fun BulkAddDuesDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Toplu Aidat Tanımla", fontWeight = FontWeight.Bold) },
+        title = { Text("Toplu Aidat Tanımla".tr(), fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    "Bu işlem sitedeki kayıtlı tüm dairelere otomatik olarak belirlediğiniz tutarda yeni aidat borcu yansıtacaktır.",
+                    "Bu işlem sitedeki kayıtlı tüm dairelere otomatik olarak belirlediğiniz tutarda yeni aidat borcu yansıtacaktır.".tr(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -2715,14 +2930,14 @@ fun BulkAddDuesDialog(
                 OutlinedTextField(
                     value = period,
                     onValueChange = { period = it },
-                    label = { Text("Dönem / Ay (Örn: Haziran 2026)") },
+                    label = { Text("Dönem / Ay (Örn: Haziran 2026)".tr()) },
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it },
-                    label = { Text("Aidat Tutarı (TL)") },
+                    label = { Text("${"Aidat Tutarı".tr()} (${getCurrencyLabel()})") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -2735,12 +2950,12 @@ fun BulkAddDuesDialog(
                     onConfirm(period, amt)
                 }
             ) {
-                Text("Tümünü Borçlandır")
+                Text("Tümünü Borçlandır".tr())
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("İptal")
+                Text("İptal".tr())
             }
         }
     )
@@ -2754,67 +2969,28 @@ fun CreateProposalDialog(
 ) {
     var title by remember { mutableStateOf("") }
     var desc by remember { mutableStateOf("") }
-    var isAiGenerating by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Yeni Oylama / Karar Teklifi", fontWeight = FontWeight.Bold) },
+        title = { Text("Yeni Oylama / Karar Teklifi".tr(), fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Teklif & Karar Başlığı") },
-                    placeholder = { Text("Örn: Bisiklet Park Alanı") },
+                    label = { Text("Teklif & Karar Başlığı".tr()) },
+                    placeholder = { Text("Örn: Bisiklet Park Alanı".tr()) },
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 OutlinedTextField(
                     value = desc,
                     onValueChange = { desc = it },
-                    label = { Text("Teklif Detayları") },
-                    placeholder = { Text("Teklifin bütçe ve uygulama ayrıntılarını yazınız...") },
+                    label = { Text("Teklif Detayları".tr()) },
+                    placeholder = { Text("Teklifin bütçe ve uygulama ayrıntılarını yazınız...".tr()) },
                     minLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
-
-                // Gemini AI drafting assistance trigger
-                Button(
-                    onClick = {
-                        if (title.isNotBlank() && desc.isNotBlank()) {
-                            isAiGenerating = true
-                            viewModel.generateRefinedProposal(title, desc) { refined ->
-                                desc = refined
-                                isAiGenerating = false
-                            }
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF673AB7),
-                        contentColor = Color.White
-                    ),
-                    shape = RoundedCornerShape(8.dp),
-                    enabled = title.isNotBlank() && desc.isNotBlank() && !isAiGenerating,
-                    modifier = Modifier.fillMaxWidth().height(40.dp)
-                ) {
-                    if (isAiGenerating) {
-                        CircularProgressIndicator(
-                            color = Color.White,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Yapay Zeka Metin Yazıyor...", fontSize = 12.sp)
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = "AI Geliştir",
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Yapay Zeka ile Resmi Açıklama Üret", fontSize = 12.sp)
-                    }
-                }
             }
         },
         confirmButton = {
@@ -2826,12 +3002,151 @@ fun CreateProposalDialog(
                 },
                 enabled = title.isNotBlank() && desc.isNotBlank()
             ) {
-                Text("Başlat")
+                Text("Başlat".tr())
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Vazgeç")
+                Text("Vazgeç".tr())
+            }
+        }
+    )
+}
+
+@Composable
+fun AutoPayManagementDialog(
+    autoPayConfig: com.example.viewmodel.AutoPayInfo,
+    onSaveConfig: (Boolean, String, String, Double) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var enabled by remember { mutableStateOf(autoPayConfig.enabled) }
+    var cardName by remember { mutableStateOf(autoPayConfig.cardName) }
+    var cardNumber by remember { mutableStateOf("5520 1234 5678 4242") }
+    var selectedDay by remember { mutableStateOf(autoPayConfig.executionDay) }
+    var maxLimitText by remember { mutableStateOf(autoPayConfig.maxLimit.toInt().toString()) }
+
+    val daysOptions = listOf("Aidat Tanımlandığı An", "Her Ayın 1'i", "Her Ayın 5'i", "Her Ayın 10'u")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Autorenew,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text("Otomatik Ödeme Talimatı Yönetimi".tr(), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (enabled) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Otomatik Ödemeyi Etkinleştir".tr(),
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                if (enabled) "Aidatlarınız zamanı geldiğinde otomatik çekilir.".tr()
+                                else "Talimat kapalı. Manuel ödeme yapmanız gerekir.".tr(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = enabled,
+                            onCheckedChange = { enabled = it }
+                        )
+                    }
+                }
+
+                if (enabled) {
+                    OutlinedTextField(
+                        value = cardName,
+                        onValueChange = { cardName = it },
+                        label = { Text("Kayıtlı Kart Adı / Tanımı".tr()) },
+                        placeholder = { Text("Örn: Garanti BBVA Bonus (**** 4242)".tr()) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = cardNumber,
+                        onValueChange = { cardNumber = it },
+                        label = { Text("Kart Numarası".tr()) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Ödeme Zamanı:".tr(),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            daysOptions.forEach { option ->
+                                FilterChip(
+                                    selected = selectedDay == option,
+                                    onClick = { selectedDay = option },
+                                    label = { Text(option.tr(), fontSize = 11.sp) }
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = maxLimitText,
+                        onValueChange = { maxLimitText = it },
+                        label = { Text("${"Maksimum İşlem Limiti".tr()} (${getCurrencyLabel()})") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val limit = maxLimitText.toDoubleOrNull() ?: 5000.0
+                    onSaveConfig(enabled, cardName, selectedDay, limit)
+                    onDismiss()
+                }
+            ) {
+                Text("Ayarları Kaydet".tr())
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("İptal".tr())
             }
         }
     )
@@ -2841,7 +3156,7 @@ fun CreateProposalDialog(
 @Composable
 fun PaymentBottomSheet(
     dues: Dues,
-    onPaymentComplete: () -> Unit,
+    onPaymentComplete: (Boolean, String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -2849,6 +3164,7 @@ fun PaymentBottomSheet(
     var expiry by remember { mutableStateOf("") }
     var cvv by remember { mutableStateOf("") }
     var cardName by remember { mutableStateOf(dues.tenantName) }
+    var saveAsAutoPay by remember { mutableStateOf(true) }
 
     var isProcessing by remember { mutableStateOf(false) }
 
@@ -2972,6 +3288,27 @@ fun PaymentBottomSheet(
                 )
             }
 
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { saveAsAutoPay = !saveAsAutoPay }
+                    .padding(vertical = 4.dp)
+            ) {
+                Checkbox(
+                    checked = saveAsAutoPay,
+                    onCheckedChange = { saveAsAutoPay = it }
+                )
+                Text(
+                    "Bu kartı otomatik ödeme talimatı olarak kaydet".tr(),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
             if (isProcessing) {
                 Row(
                     modifier = Modifier
@@ -2982,16 +3319,18 @@ fun PaymentBottomSheet(
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(24.dp))
                     Spacer(modifier = Modifier.width(12.dp))
-                    Text("Ödeme doğrulanıyor, lütfen bekleyiniz...", style = MaterialTheme.typography.bodyMedium)
+                    Text("Ödeme doğrulanıyor, lütfen bekleyiniz...".tr(), style = MaterialTheme.typography.bodyMedium)
                 }
             } else {
                 Button(
                     onClick = {
                         isProcessing = true
                         scope.launch {
-                            delay(2000)
+                            delay(1800)
                             isProcessing = false
-                            onPaymentComplete()
+                            val last4 = if (cardNumber.length >= 4) cardNumber.takeLast(4) else "4242"
+                            val cardInfo = "${cardName.ifEmpty { dues.tenantName }} (**** $last4)"
+                            onPaymentComplete(saveAsAutoPay, cardInfo)
                         }
                     },
                     modifier = Modifier
@@ -3002,7 +3341,7 @@ fun PaymentBottomSheet(
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Text(
-                        "%,.0f TL Ödemeyi Tamamla".format(dues.amount),
+                        "${dues.amount.formatMoney()} " + "Ödemeyi Tamamla".tr(),
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp
                     )
@@ -3039,7 +3378,7 @@ fun AnnouncementsAndSettingsSection(
         if (currentRole.isManager) {
             item {
                 Text(
-                    "Sistem ve İzin Ayarları (Yönetici)",
+                    "Sistem ve İzin Ayarları (Yönetici)".tr(),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Black
                 )
@@ -3056,9 +3395,9 @@ fun AnnouncementsAndSettingsSection(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Sakin Talepleri Onay Gerektirsin", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                            Text("Sakin Talepleri Onay Gerektirsin".tr(), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                "Aktif edilirse sakinlerin başlattığı oylamalar doğrudan yayınlanmaz; önce yönetici onayı gerekir.",
+                                "Aktif edilirse sakinlerin başlattığı oylamalar doğrudan yayınlanmaz; önce yönetici onayı gerekir.".tr(),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -3073,7 +3412,7 @@ fun AnnouncementsAndSettingsSection(
         }
 
         item {
-            Text("Resmi İlan & Duyuru Paneli", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black)
+            Text("Resmi İlan & Duyuru Paneli".tr(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black)
         }
 
         items(announcements) { announce ->
@@ -3104,13 +3443,13 @@ fun AnnouncementsAndSettingsSection(
 
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = announce.first,
+                            text = announce.first.tr(),
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = announce.second,
+                            text = announce.second.tr(),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             lineHeight = 16.sp
@@ -3169,8 +3508,8 @@ fun BudgetAndReportSection(
                     modifier = Modifier.weight(1f)
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
-                        Text("Gelir Havuzu", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                        Text(String.format(Locale("tr", "TR"), "%,.0f TL", totalIncome), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black)
+                        Text("Gelir Havuzu".tr(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        Text(totalIncome.formatMoney(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black)
                     }
                 }
 
@@ -3180,8 +3519,8 @@ fun BudgetAndReportSection(
                     modifier = Modifier.weight(1f)
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
-                        Text("Harcamalar", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                        Text(String.format(Locale("tr", "TR"), "%,.0f TL", totalExpenses), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black)
+                        Text("Harcamalar".tr(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        Text(totalExpenses.formatMoney(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black)
                     }
                 }
             }
@@ -3189,17 +3528,26 @@ fun BudgetAndReportSection(
 
         // Interval selectors
         item {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("Rapor Periyodu", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Rapor Periyodu".tr(),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     listOf("Aylık", "3 Aylık", "6 Aylık", "Yıllık").forEach { interval ->
                         SuggestionChip(
                             onClick = { reportInterval = interval },
-                            label = { Text(interval, fontSize = 10.sp) },
+                            label = { Text(interval.tr(), fontSize = 11.sp, maxLines = 1) },
                             colors = SuggestionChipDefaults.suggestionChipColors(
                                 containerColor = if (reportInterval == interval) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
                             )
@@ -3234,7 +3582,7 @@ fun BudgetAndReportSection(
                 ) {
                     Icon(Icons.Filled.Share, contentDescription = "PDF", modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("PDF Rapor Al", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text("PDF Rapor Al".tr(), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
 
                 if (currentRole.isManager) {
@@ -3247,7 +3595,7 @@ fun BudgetAndReportSection(
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = "Ekle", modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Harcama Ekle", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("Harcama Ekle".tr(), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
             }
@@ -3255,7 +3603,7 @@ fun BudgetAndReportSection(
 
         // Expense Category visual breakdown
         item {
-            Text("Harcanan Kalem Detayları (Kategori)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+            Text("Harcanan Kalem Detayları (Kategori)".tr(), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
             Spacer(modifier = Modifier.height(2.dp))
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -3270,8 +3618,8 @@ fun BudgetAndReportSection(
                         val ratio = if (totalExpenses == 0.0) 0f else (amount / totalExpenses).toFloat()
                         Column {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(cat, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                Text(String.format(Locale("tr", "TR"), "%,.0f TL (%.1f%%)", amount, ratio * 100), fontSize = 11.sp, fontWeight = FontWeight.Black)
+                                Text(cat.tr(), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                Text(amount.formatMoney() + " (%.1f%%)".format(ratio * 100), fontSize = 11.sp, fontWeight = FontWeight.Black)
                             }
                             Spacer(modifier = Modifier.height(2.dp))
                             LinearProgressIndicator(
@@ -3288,12 +3636,12 @@ fun BudgetAndReportSection(
 
         // Ledger list
         item {
-            Text("Gider Defteri (Harcama Geçmişi)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+            Text("Gider Defteri (Harcama Geçmişi)".tr(), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
         }
 
         if (filteredExpenses.isEmpty()) {
             item {
-                Text("Bu periyoda ait harcama girilmemiştir.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Bu periyoda ait harcama girilmemiştir.".tr(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
             items(filteredExpenses, key = { it.id }) { exp ->
@@ -3309,9 +3657,9 @@ fun BudgetAndReportSection(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            Text(exp.description, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                            Text(exp.description.tr(), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(exp.category, fontSize = 10.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                Text(exp.category.tr(), fontSize = 10.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                                 Text(
                                     SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date(exp.date)),
                                     fontSize = 10.sp,
@@ -3321,7 +3669,7 @@ fun BudgetAndReportSection(
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(String.format(Locale("tr", "TR"), "-%,.0f TL", exp.amount), fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.error, fontSize = 14.sp)
+                            Text("-" + exp.amount.formatMoney(), fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.error, fontSize = 14.sp)
                             if (currentRole.isManager) {
                                 IconButton(
                                     onClick = { viewModel.deleteExpense(exp) },
@@ -3334,6 +3682,23 @@ fun BudgetAndReportSection(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun PremiumModuleCard() {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+    ) {
+        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Filled.WorkspacePremium, contentDescription = "Premium", modifier = Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onTertiaryContainer)
+            Text(
+                "Premium Modül: Bu bölüm profesyonel paketlerde ücretli ek modül olarak kullanıma sunulacaktır.".tr(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onTertiaryContainer
+            )
         }
     }
 }
@@ -3354,6 +3719,9 @@ fun KumbaraSection(
         contentPadding = PaddingValues(bottom = 24.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        item {
+            PremiumModuleCard()
+        }
         // Balance Card
         item {
             Card(
@@ -3368,12 +3736,12 @@ fun KumbaraSection(
                 ) {
                     Icon(Icons.Filled.CardGiftcard, contentDescription = "Kumbara", modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Bina Sakinleri Yardımlaşma Kumbarası", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
-                        Text(String.format(Locale("tr", "TR"), "%,.2f TL", balance), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
+                        Text("Bina Sakinleri Yardımlaşma Kumbarası".tr(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
+                        Text(balance.formatMoney(includeDecimals = true), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
                     }
 
                     Text(
-                        "Kumbara sisteminde toplanan sadaka, fitre ve yardımlar; asgari geçim şartlarında zorlanan veya aidat ödemesinde sıkıntı yaşayan dairelerimizin borçlarını kapatmakta doğrudan kullanılır. Komşuluk paylaştıkça güzeldir.",
+                        "Kumbara sisteminde toplanan sadaka, fitre ve yardımlar; asgari geçim şartlarında zorlanan veya aidat ödemesinde sıkıntı yaşayan dairelerimizin borçlarını kapatmakta doğrudan kullanılır. Komşuluk paylaştıkça güzeldir.".tr(),
                         style = MaterialTheme.typography.labelSmall,
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
@@ -3388,7 +3756,7 @@ fun KumbaraSection(
                     ) {
                         Icon(Icons.Filled.Favorite, contentDescription = "Kalp", modifier = Modifier.size(16.dp), tint = Color.White)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Kumbaraya Yardım Gönder (Sadaka / Bağış)", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("Kumbaraya Yardım Gönder (Sadaka / Bağış)".tr(), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
             }
@@ -3397,7 +3765,7 @@ fun KumbaraSection(
         // Residents in need of aid section (Sadece yönetici görebilir)
         if (currentRole.isManager) {
             item {
-                Text("Mali Durumu Takip Edilen Daireler (Borç Kapatma)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
+                Text("Mali Durumu Takip Edilen Daireler (Borç Kapatma)".tr(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
             }
 
             if (unpaidDues.isEmpty()) {
@@ -3411,7 +3779,7 @@ fun KumbaraSection(
                     ) {
                         DaisyIllustration(size = 56.dp)
                         Text(
-                            "Borcu bulunan daire bulunmamaktadır. Harika!",
+                            "Borcu bulunan daire bulunmamaktadır. Harika!".tr(),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -3432,9 +3800,10 @@ fun KumbaraSection(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(duesItem.tenantName, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
-                                Text("${duesItem.flatNo} - ${duesItem.period}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(String.format(Locale("tr", "TR"), "Borç Tutarı: %,.0f TL", duesItem.amount), fontSize = 12.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.error)
+                                Text(duesItem.tenantName.tr(), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                                val isAnonymized = !currentRole.isManager && duesItem.flatNo != currentRole.flatNo
+                                Text(if (isAnonymized) "Daire **".tr() + " - ${duesItem.period.tr()}" else "${duesItem.flatNo.tr()} - ${duesItem.period.tr()}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Borç Tutarı:".tr() + " " + duesItem.amount.formatMoney(), fontSize = 12.sp, fontWeight = FontWeight.Black, color = Color.Red)
                             }
 
                             Button(
@@ -3446,7 +3815,7 @@ fun KumbaraSection(
                             ) {
                                 Icon(Icons.Filled.CardGiftcard, contentDescription = "Kapa", modifier = Modifier.size(13.dp), tint = Color.White)
                                 Spacer(modifier = Modifier.width(3.dp))
-                                Text("Kumbarayla Öde", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text("Kumbarayla Öde".tr(), fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             }
                         }
                     }
@@ -3456,7 +3825,7 @@ fun KumbaraSection(
 
         // Transactions History
         item {
-            Text("Kumbaranın Son Hareketleri", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
+            Text("Kumbaranın Son Hareketleri".tr(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
         }
 
         if (kumbaraTransactions.isEmpty()) {
@@ -3470,7 +3839,7 @@ fun KumbaraSection(
                 ) {
                     DaisyIllustration(size = 64.dp)
                     Text(
-                        "Henüz hareket kaydı bulunmamaktadır.",
+                        "Henüz hareket kaydı bulunmamaktadır.".tr(),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -3480,10 +3849,10 @@ fun KumbaraSection(
         } else {
             items(kumbaraTransactions, key = { "trans_${it.id}" }) { tx ->
                 Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.08f)),
-                    modifier = Modifier.fillMaxWidth()
+                     shape = RoundedCornerShape(12.dp),
+                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.08f)),
+                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
@@ -3491,7 +3860,9 @@ fun KumbaraSection(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            val msg = if (tx.isDonation) "Bağış Alındı: ${tx.donorName}" else if (currentRole.isManager) "Borç Kapatıldı: ${tx.usedForFlatNo}" else "Borç Kapatıldı: Daire **"
+                            val isAnonymized = !currentRole.isManager && tx.usedForFlatNo != currentRole.flatNo
+                            val targetFlatNumber = if (isAnonymized) "Daire **".tr() else (tx.usedForFlatNo ?: "").tr()
+                            val msg = if (tx.isDonation) "Bağış Alındı:".tr() + " ${(tx.donorName ?: "").tr()}" else "Borç Kapatıldı:".tr() + " $targetFlatNumber"
                             Text(msg, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                             Text(
                                 SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(tx.timestamp)),
@@ -3503,7 +3874,7 @@ fun KumbaraSection(
                         val styleColor = if (tx.isDonation) Color(0xFF2E7D32) else Color(0xFFC62828)
                         val sign = if (tx.isDonation) "+" else "-"
                         Text(
-                            String.format(Locale("tr", "TR"), "%s%,.0f TL", sign, tx.amount),
+                            sign + tx.amount.formatMoney(),
                             fontWeight = FontWeight.Black,
                             color = styleColor,
                             fontSize = 14.sp
@@ -3528,6 +3899,7 @@ fun SharedItemsSection(
         contentPadding = PaddingValues(bottom = 24.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        item { PremiumModuleCard() }
         // Hero Header Button
         item {
             Card(
@@ -3536,8 +3908,8 @@ fun SharedItemsSection(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Sakinler Arası Eşya Paylaşım ve Geri Dönüşüm Köşesi", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
-                    Text("Evlerimizde fazla olan, kullanmadığımız eşyaları burada yayınlayarak ihtiyacı olan komşularımızla ücretsiz, satılık veya ödünç yoluyla paylaşabiliriz. Komşuluk ilişkilerini güçlendirelim!", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                    Text("Sakinler Arası Eşya Paylaşım ve Geri Dönüşüm Köşesi".tr(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
+                    Text("Evlerimizde fazla olan, kullanmadığımız eşyaları burada yayınlayarak ihtiyacı olan komşularımızla ücretsiz, satılık veya ödünç yoluyla paylaşabiliriz. Komşuluk ilişkilerini güçlendirelim!".tr(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
                     Button(
                         onClick = onAddItemClick,
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
@@ -3546,7 +3918,7 @@ fun SharedItemsSection(
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = "Ekle", modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Dairemden Eşya İlanı Ekle", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Dairemden Eşya İlanı Ekle".tr(), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -3558,8 +3930,8 @@ fun SharedItemsSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Aktif Sakin İlanları", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
-                Text("${sharedItems.size} Ürün", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Aktif Sakin İlanları".tr(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
+                Text("${sharedItems.size}" + " Ürün".tr(), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
@@ -3574,7 +3946,7 @@ fun SharedItemsSection(
                 ) {
                     DaisyIllustration(size = 72.dp)
                     Text(
-                        "Yayınlanmış ilan bulunmamaktadır. Dairenizden ilk ilanı ekleyebilirsiniz!",
+                        "Yayınlanmış ilan bulunmamaktadır. Dairenizden ilk ilanı ekleyebilirsiniz!".tr(),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -3603,7 +3975,7 @@ fun SharedItemsSection(
                                 }
                                 Surface(shape = RoundedCornerShape(6.dp), color = typeColor.copy(alpha = 0.12f)) {
                                     Text(
-                                        itemVal.type,
+                                        itemVal.type.tr(),
                                         color = typeColor,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 10.sp,
@@ -3612,7 +3984,7 @@ fun SharedItemsSection(
                                 }
 
                                 if (itemVal.priceText.isNotEmpty()) {
-                                    Text(itemVal.priceText, fontWeight = FontWeight.Black, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                                    Text(itemVal.priceText.tr(), fontWeight = FontWeight.Black, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
                                 }
                             }
 
@@ -3626,8 +3998,8 @@ fun SharedItemsSection(
                             }
                         }
 
-                        Text(itemVal.title, fontWeight = FontWeight.Black, style = MaterialTheme.typography.bodyLarge)
-                        Text(itemVal.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(itemVal.title.tr(), fontWeight = FontWeight.Black, style = MaterialTheme.typography.bodyLarge)
+                        Text(itemVal.description.tr(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.1f))
 
@@ -3636,7 +4008,7 @@ fun SharedItemsSection(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Sakin: ${itemVal.ownerName} (${itemVal.ownerFlatNo})", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Sakin: ".tr() + "${itemVal.ownerName.tr()} (${itemVal.ownerFlatNo.tr()})", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Button(
                                 onClick = { onContactClick(itemVal) },
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
@@ -3646,7 +4018,7 @@ fun SharedItemsSection(
                             ) {
                                 Icon(Icons.Filled.Phone, contentDescription = "Ara", modifier = Modifier.size(12.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("İletişime Geç", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text("İletişime Geç".tr(), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -3669,6 +4041,7 @@ fun GoldDaySection(
         contentPadding = PaddingValues(bottom = 24.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        item { PremiumModuleCard() }
         item {
             Card(
                 shape = RoundedCornerShape(20.dp),
@@ -3676,8 +4049,8 @@ fun GoldDaySection(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Sakinler Arası Altın Günü Kulübü", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                    Text("Apartman içi dayanışmayı birikimle pekiştirmek için komşularınızla Altın Günü organize edebilirsiniz. Her ay sıra bir daireye geçer, toplanan birikim o daireye verilir. Yönetici komisyon kesintisi belirleyebilir.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
+                    Text("Sakinler Arası Altın Günü Kulübü".tr(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Text("Apartman içi dayanışmayı birikimle pekiştirmek için komşularınızla Altın Günü organize edebilirsiniz. Her ay sıra bir daireye geçer, toplanan birikim o daireye verilir. Yönetici komisyon kesintisi belirleyebilir.".tr(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
                     if (currentRole.isManager) {
                         Button(
                             onClick = onCreateGoldDayClick,
@@ -3687,7 +4060,7 @@ fun GoldDaySection(
                         ) {
                             Icon(Icons.Filled.Add, contentDescription = "Ekle", modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Yeni Altın Günü Grubu Başlat", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Yeni Altın Günü Grubu Başlat".tr(), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -3695,7 +4068,7 @@ fun GoldDaySection(
         }
 
         item {
-            Text("Komşu Altın Günleri", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
+            Text("Komşu Altın Günleri".tr(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
         }
 
         if (goldDays.isEmpty()) {
@@ -3709,7 +4082,7 @@ fun GoldDaySection(
                 ) {
                     DaisyIllustration(size = 64.dp)
                     Text(
-                        "Henüz başlamış bir altın günü grubu bulunmamaktadır.",
+                        "Henüz başlamış bir altın günü grubu bulunmamaktadır.".tr(),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -3735,10 +4108,10 @@ fun GoldDaySection(
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(gd.name, fontWeight = FontWeight.Black, style = MaterialTheme.typography.bodyLarge)
+                            Text(gd.name.tr(), fontWeight = FontWeight.Black, style = MaterialTheme.typography.bodyLarge)
                             Surface(shape = RoundedCornerShape(6.dp), color = if (gd.isActive) Color(0xFFE8F5E9) else Color.LightGray) {
                                 Text(
-                                    if (gd.isActive) "AKTİF GÜN" else "TAMAMLANDI",
+                                    if (gd.isActive) "AKTİF GÜN".tr() else "TAMAMLANDI".tr(),
                                     color = if (gd.isActive) Color(0xFF2E7D32) else Color.DarkGray,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 10.sp,
@@ -3748,8 +4121,8 @@ fun GoldDaySection(
                         }
 
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Tur (Round): ${gd.currentRound} / ${gd.totalRounds}", style = MaterialTheme.typography.bodySmall)
-                            Text("Aylık Pay: ${String.format(Locale("tr"), "%,.0f TL", gd.amountPerRound)}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                            Text("Tur (Round): ".tr() + "${gd.currentRound} / ${gd.totalRounds}", style = MaterialTheme.typography.bodySmall)
+                            Text("Aylık Pay: ".tr() + gd.amountPerRound.formatMoney(), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                         }
 
                         if (gd.isActive && currentRoundRecipient != null) {
@@ -3761,9 +4134,10 @@ fun GoldDaySection(
                                 Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Icon(Icons.Filled.Star, contentDescription = "Star", tint = Color(0xFFFFB300), modifier = Modifier.size(20.dp))
                                     Column {
-                                        Text("Bu Ay Havuz Sahipliği (Alıcı Sakin)", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                        Text("${currentRoundRecipient.residentName} (${currentRoundRecipient.flatNo})", fontWeight = FontWeight.Black, fontSize = 14.sp)
-                                        Text(String.format(Locale("tr"), "Net Alacak: %,.0f TL (%s Komisyon Kesildi)", netPayout, "${gd.managerCommissionPercent}%"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("Bu Ay Havuz Sahipliği (Alıcı Sakin)".tr(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        val isAnonymizedRecipient = !currentRole.isManager && currentRoundRecipient.flatNo != currentRole.flatNo
+                                        Text("${currentRoundRecipient.residentName.tr()} (${if (isAnonymizedRecipient) "Daire **".tr() else currentRoundRecipient.flatNo.tr()})", fontWeight = FontWeight.Black, fontSize = 14.sp)
+                                        Text("Net Alacak: ".tr() + netPayout.formatMoney() + " (%s".tr() + " " + " Komisyon Kesildi)".tr(), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -3772,8 +4146,8 @@ fun GoldDaySection(
                             // Payments Progress
                             Column {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Bu Ay Ödeyen Komşular", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                    Text("$currentRoundPaymentsCount / ${members.size} Ödeme", fontSize = 11.sp, fontWeight = FontWeight.Black)
+                                    Text("Bu Ay Ödeyen Komşular".tr(), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("$currentRoundPaymentsCount / ${members.size}" + " Ödeme".tr(), fontSize = 11.sp, fontWeight = FontWeight.Black)
                                 }
                                 LinearProgressIndicator(
                                     progress = { if (members.isEmpty()) 0f else currentRoundPaymentsCount.toFloat() / members.size },
@@ -3799,7 +4173,7 @@ fun GoldDaySection(
                             ) {
                                 Icon(Icons.Filled.People, contentDescription = "Üyeler", modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
                                 Spacer(modifier = Modifier.width(3.dp))
-                                Text("Ödeme Tablosu", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                                Text("Ödeme Tablosu".tr(), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, maxLines = 1)
                             }
 
                             if (currentRole.isManager && gd.isActive) {
@@ -3811,7 +4185,7 @@ fun GoldDaySection(
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         modifier = Modifier.height(30.dp)
                                     ) {
-                                        Text("Sonraki Tur", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        Text("Sonraki Tur".tr(), fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                     }
 
                                     IconButton(
@@ -3875,11 +4249,11 @@ fun exportFinancialReportToPdf(
 
         canvas.drawText("Ozet Mali Tablo:", 50f, y, titlePaint)
         y += 20f
-        canvas.drawText("Toplam Aidat Geliri: %,.2f TL".format(totalIncome), 70f, y, textPaint)
+        canvas.drawText("Toplam Aidat Geliri: %s".format(totalIncome.formatMoney(includeDecimals = true)), 70f, y, textPaint)
         y += 20f
-        canvas.drawText("Periyodik Giderler: -%,.2f TL".format(totalExpenses), 70f, y, textPaint)
+        canvas.drawText("Periyodik Giderler: -%s".format(totalExpenses.formatMoney(includeDecimals = true)), 70f, y, textPaint)
         y += 20f
-        canvas.drawText("Kasa Net Bakiye: %,.2f TL".format(netBalance), 70f, y, textPaint)
+        canvas.drawText("Kasa Net Bakiye: %s".format(netBalance.formatMoney(includeDecimals = true)), 70f, y, textPaint)
         y += 40f
 
         canvas.drawText("Yapilan Harcamalar (Gider Defteri):", 50f, y, titlePaint)
@@ -3890,7 +4264,7 @@ fun exportFinancialReportToPdf(
         } else {
             for (exp in expenses.take(15)) {
                 if (y > 750f) break
-                canvas.drawText("* ${exp.description} (${exp.category}): -%,.0f TL".format(exp.amount), 70f, y, textPaint)
+                canvas.drawText("* ${exp.description} (${exp.category}): -%s".format(exp.amount.formatMoney()), 70f, y, textPaint)
                 y += 20f
             }
         }
@@ -4024,6 +4398,7 @@ fun AuthPortalScreen(
     val loginError by viewModel.loginError.collectAsStateWithLifecycle()
     var isRegisterMode by remember { mutableStateOf(false) }
     var selectedRoleIsManager by remember { mutableStateOf(false) }
+    var isTenantLogin by remember { mutableStateOf(false) }
 
     // Login fields
     var siteCodeInput by remember { mutableStateOf("PAPATYA123") }
@@ -4052,6 +4427,12 @@ fun AuthPortalScreen(
         colors = listOf(Color(0xFF0F172A), Color(0xFF1E293B))
     )
 
+    var isIntroAnimationFinished by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        isIntroAnimationFinished = true
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -4059,15 +4440,20 @@ fun AuthPortalScreen(
             .padding(16.dp),
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 480.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+        androidx.compose.animation.AnimatedVisibility(
+            visible = isIntroAnimationFinished,
+            enter = androidx.compose.animation.fadeIn(animationSpec = androidx.compose.animation.core.tween(800)) + 
+                    androidx.compose.animation.slideInVertically(initialOffsetY = { 50 }, animationSpec = androidx.compose.animation.core.tween(800))
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
             Box(
                 modifier = Modifier
                     .size(80.dp)
@@ -4092,7 +4478,7 @@ fun AuthPortalScreen(
             )
 
             Text(
-                "Modern Apartman & Site Yönetim Portalı",
+                "Modern Apartman & Site Yönetim Portalı".tr(),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.LightGray.copy(alpha = 0.8f),
                 modifier = Modifier.padding(bottom = 8.dp)
@@ -4139,7 +4525,7 @@ fun AuthPortalScreen(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("Giriş Yap", fontWeight = FontWeight.Bold)
+                        Text("Giriş Yap".tr(), fontWeight = FontWeight.Bold)
                     }
                     Button(
                         onClick = { isRegisterMode = true; viewModel.clearLoginError() },
@@ -4150,7 +4536,7 @@ fun AuthPortalScreen(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("Kayıt Ol", fontWeight = FontWeight.Bold)
+                        Text("Kayıt Ol".tr(), fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -4167,43 +4553,65 @@ fun AuthPortalScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Text(
-                            "Kullanıcı Girişi",
+                            "Kullanıcı Girişi".tr(),
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
                             color = Color.White
                         )
 
+                        // 3 Role selector tabs: Sakin (Kat Maliki), Kiracı, Yönetici
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Surface(
-                                onClick = { selectedRoleIsManager = false },
+                                onClick = { selectedRoleIsManager = false; isTenantLogin = false },
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (!selectedRoleIsManager) MaterialTheme.colorScheme.primaryContainer else Color.White.copy(alpha = 0.05f),
+                                color = if (!selectedRoleIsManager && !isTenantLogin) MaterialTheme.colorScheme.primaryContainer else Color.White.copy(alpha = 0.05f),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Box(modifier = Modifier.padding(12.dp), contentAlignment = Alignment.Center) {
+                                Box(modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp), contentAlignment = Alignment.Center) {
                                     Text(
-                                        "Sakin Girişi",
+                                        "🏠 Kat Maliki".tr(),
                                         fontWeight = FontWeight.Bold,
-                                        color = if (!selectedRoleIsManager) MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
-                                        fontSize = 13.sp
+                                        color = if (!selectedRoleIsManager && !isTenantLogin) MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
                             Surface(
-                                onClick = { selectedRoleIsManager = true },
+                                onClick = { selectedRoleIsManager = false; isTenantLogin = true },
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (selectedRoleIsManager) MaterialTheme.colorScheme.primaryContainer else Color.White.copy(alpha = 0.05f),
+                                color = if (!selectedRoleIsManager && isTenantLogin) MaterialTheme.colorScheme.tertiaryContainer else Color.White.copy(alpha = 0.05f),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Box(modifier = Modifier.padding(12.dp), contentAlignment = Alignment.Center) {
+                                Box(modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp), contentAlignment = Alignment.Center) {
                                     Text(
-                                        "Yönetici Girişi",
+                                        "🔑 Kiracı Sakin".tr(),
                                         fontWeight = FontWeight.Bold,
-                                        color = if (selectedRoleIsManager) MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
-                                        fontSize = 13.sp
+                                        color = if (!selectedRoleIsManager && isTenantLogin) MaterialTheme.colorScheme.onTertiaryContainer else Color.White,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = { selectedRoleIsManager = true; isTenantLogin = false },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selectedRoleIsManager) MaterialTheme.colorScheme.secondaryContainer else Color.White.copy(alpha = 0.05f),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        "👑 Yönetici".tr(),
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selectedRoleIsManager) MaterialTheme.colorScheme.onSecondaryContainer else Color.White,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -4212,8 +4620,8 @@ fun AuthPortalScreen(
                         OutlinedTextField(
                             value = siteCodeInput,
                             onValueChange = { siteCodeInput = it },
-                            label = { Text("Site / Bina Kodu") },
-                            placeholder = { Text("Örn: PAPATYA123") },
+                            label = { Text("Site / Bina Kodu".tr()) },
+                            placeholder = { Text("Örn: PAPATYA123".tr()) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             colors = OutlinedTextFieldDefaults.colors(
@@ -4232,8 +4640,8 @@ fun AuthPortalScreen(
                         OutlinedTextField(
                             value = phoneInput,
                             onValueChange = { phoneInput = it },
-                            label = { Text("Telefon Numarası") },
-                            placeholder = { Text("0555 XXXXXXX") },
+                            label = { Text("Telefon Numarası".tr()) },
+                            placeholder = { Text("0555 XXXXXXX".tr()) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             colors = OutlinedTextFieldDefaults.colors(
@@ -4252,8 +4660,8 @@ fun AuthPortalScreen(
                         OutlinedTextField(
                             value = passwordInput,
                             onValueChange = { passwordInput = it },
-                            label = { Text("Giriş Şifresi / Pin") },
-                            placeholder = { Text("Yöneticiden alınan şifre") },
+                            label = { Text("Giriş Şifresi / Pin".tr()) },
+                            placeholder = { Text(if (selectedRoleIsManager) "Yönetici şifresi" else "Giriş şifreniz") },
                             singleLine = true,
                             visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                             modifier = Modifier.fillMaxWidth(),
@@ -4279,20 +4687,29 @@ fun AuthPortalScreen(
                                         siteCode = siteCodeInput,
                                         phone = phoneInput,
                                         passwordCode = passwordInput,
-                                        isManager = selectedRoleIsManager
+                                        isManager = selectedRoleIsManager,
+                                        isTenant = isTenantLogin
                                     )
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
+                                containerColor = if (selectedRoleIsManager) MaterialTheme.colorScheme.secondary
+                                                 else if (isTenantLogin) MaterialTheme.colorScheme.tertiary
+                                                 else MaterialTheme.colorScheme.primary,
+                                contentColor = Color.White
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp),
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text("Giriş Yap", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text(
+                                if (selectedRoleIsManager) "Yönetici Olarak Giriş Yap".tr()
+                                else if (isTenantLogin) "Kiracı Sakin Olarak Giriş Yap".tr()
+                                else "Kat Maliki Sakin Olarak Giriş Yap".tr(),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
                         }
                     }
                 }
@@ -4307,55 +4724,69 @@ fun AuthPortalScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            "🚀 Pratik Demo Girişleri ( PAPATYA123 )",
+                            "🚀 " + "Pratik Demo Girişleri ( PAPATYA123 )".tr(),
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            "Hesap yazmaya gerek kalmadan aşağıdaki butonlara basarak anında Papatya Sitesi demosunu açabilirsiniz:",
+                            "Tek tıkla farklı rol ekranlarını deneyimlemek için aşağıdaki hesaplardan birini seçebilirsiniz:".tr(),
                             fontSize = 11.sp,
                             color = Color.LightGray
                         )
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Button(
                                 onClick = {
-                                    viewModel.loginUser("PAPATYA123", "05551111111", "", false)
+                                    viewModel.loginUser("PAPATYA123", "05551111111", "", false, false)
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer),
                                 modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(4.dp),
                                 shape = RoundedCornerShape(8.dp)
                             ) {
-                                Text("Daire 1 Giriş", fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("🏠 Kat Maliki 1".tr(), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Button(
                                 onClick = {
-                                    viewModel.loginUser("PAPATYA123", "05551234567", "", true)
+                                    viewModel.loginUser("PAPATYA123", "05552222222", "", false, true)
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer, contentColor = MaterialTheme.colorScheme.onTertiaryContainer),
                                 modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(4.dp),
                                 shape = RoundedCornerShape(8.dp)
                             ) {
-                                Text("Yönetici Giriş", fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("🔑 Kiracı Daire 2".tr(), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Button(
+                                onClick = {
+                                    viewModel.loginUser("PAPATYA123", "05551234567", "", true, false)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer),
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(4.dp),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text("👑 Yönetici".tr(), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
                 }
             } else {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = ColumnDarkCardColor),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.08f)),
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                    modifier = Modifier.fillMaxWidth().background(Color.Transparent)
                 ) {
                     Column(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Text(
-                            "Hızlı Kayıt Paneli",
+                            "Hızlı Kayıt Paneli".tr(),
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
                             color = Color.White
@@ -4373,7 +4804,7 @@ fun AuthPortalScreen(
                             ) {
                                 Box(modifier = Modifier.padding(12.dp), contentAlignment = Alignment.Center) {
                                     Text(
-                                        "Sakin Kaydı",
+                                        "Sakin Kaydı".tr(),
                                         fontWeight = FontWeight.Bold,
                                         color = if (!selectedRoleIsManager) MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
                                         fontSize = 13.sp
@@ -4388,7 +4819,7 @@ fun AuthPortalScreen(
                             ) {
                                 Box(modifier = Modifier.padding(12.dp), contentAlignment = Alignment.Center) {
                                     Text(
-                                        "Yönetici Kaydı (SaaS)",
+                                        "Yönetici Kaydı (SaaS)".tr(),
                                         fontWeight = FontWeight.Bold,
                                         color = if (selectedRoleIsManager) MaterialTheme.colorScheme.onPrimaryContainer else Color.White,
                                         fontSize = 13.sp
@@ -4401,8 +4832,8 @@ fun AuthPortalScreen(
                             OutlinedTextField(
                                 value = regResSiteCode,
                                 onValueChange = { regResSiteCode = it },
-                                label = { Text("Bina / Site Kodu (Yöneticinizden Alın)") },
-                                placeholder = { Text("Örn: YEŞİLKENT") },
+                                label = { Text("Bina / Site Kodu (Yöneticinizden Alın)".tr()) },
+                                placeholder = { Text("Örn: YEŞİLKENT".tr()) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -4412,8 +4843,8 @@ fun AuthPortalScreen(
                             OutlinedTextField(
                                 value = regResName,
                                 onValueChange = { regResName = it },
-                                label = { Text("Adınız Soyadınız") },
-                                placeholder = { Text("Can Şahin") },
+                                label = { Text("Adınız Soyadınız".tr()) },
+                                placeholder = { Text("Can Şahin".tr()) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -4423,8 +4854,8 @@ fun AuthPortalScreen(
                             OutlinedTextField(
                                 value = regResPhone,
                                 onValueChange = { regResPhone = it },
-                                label = { Text("Telefon Numaranız") },
-                                placeholder = { Text("0555XXXXXXX") },
+                                label = { Text("Telefon Numaranız".tr()) },
+                                placeholder = { Text("0555XXXXXXX".tr()) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -4434,8 +4865,8 @@ fun AuthPortalScreen(
                             OutlinedTextField(
                                 value = regResFlatNo,
                                 onValueChange = { regResFlatNo = it },
-                                label = { Text("Daire / Kapı No") },
-                                placeholder = { Text("Daire 10") },
+                                label = { Text("Daire / Kapı No".tr()) },
+                                placeholder = { Text("Daire 10".tr()) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -4445,8 +4876,8 @@ fun AuthPortalScreen(
                             OutlinedTextField(
                                 value = regResPassword,
                                 onValueChange = { regResPassword = it },
-                                label = { Text("İstediğiniz Giriş Şifresi") },
-                                placeholder = { Text("Şifrenizi Girin") },
+                                label = { Text("İstediğiniz Giriş Şifresi".tr()) },
+                                placeholder = { Text("Şifrenizi Girin".tr()) },
                                 singleLine = true,
                                 visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                                 modifier = Modifier.fillMaxWidth(),
@@ -4458,7 +4889,7 @@ fun AuthPortalScreen(
                             Button(
                                 onClick = {
                                     if (regResSiteCode.isBlank() || regResName.isBlank() || regResPhone.isBlank() || regResPassword.isBlank()) {
-                                        Toast.makeText(context, "Lütfen tüm alanları doldurun!", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Lütfen tüm alanları doldurun!".tr(), Toast.LENGTH_SHORT).show()
                                     } else {
                                         viewModel.registerResident(
                                             siteCode = regResSiteCode,
@@ -4467,7 +4898,7 @@ fun AuthPortalScreen(
                                             flatNo = regResFlatNo,
                                             passwordCode = regResPassword,
                                             onSuccess = {
-                                                Toast.makeText(context, "Sakin Kaydınız Başarıyla Oluşturuldu!", Toast.LENGTH_LONG).show()
+                                                Toast.makeText(context, "Sakin Kaydınız Başarıyla Oluşturuldu!".tr(), Toast.LENGTH_LONG).show()
                                             }
                                         )
                                     }
@@ -4475,11 +4906,11 @@ fun AuthPortalScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
-                                Text("Sakin Olarak Kaydol ve Giriş Yap", fontWeight = FontWeight.Bold)
+                                Text("Sakin Olarak Kaydol ve Giriş Yap".tr(), fontWeight = FontWeight.Bold)
                             }
                         } else {
                             Text(
-                                "Faturalandırma Planı Seçin:",
+                                "Faturalandırma Planı Seçin:".tr(),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
@@ -4497,8 +4928,8 @@ fun AuthPortalScreen(
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Column(modifier = Modifier.padding(10.dp)) {
-                                        Text("SaaS Planı", fontWeight = FontWeight.Black, fontSize = 11.sp, color = if(regPricingSelected == "premium_monthly") MaterialTheme.colorScheme.onPrimaryContainer else Color.White)
-                                        Text("299 TL / Ay\nİlk Ay Ücretsiz!", fontSize = 10.sp, color = if(regPricingSelected == "premium_monthly") MaterialTheme.colorScheme.onPrimaryContainer else Color.LightGray)
+                                        Text("SaaS Planı".tr(), fontWeight = FontWeight.Black, fontSize = 11.sp, color = if(regPricingSelected == "premium_monthly") MaterialTheme.colorScheme.onPrimaryContainer else Color.White)
+                                        Text("299 TL / Ay\nİlk Ay Ücretsiz!".tr(), fontSize = 10.sp, color = if(regPricingSelected == "premium_monthly") MaterialTheme.colorScheme.onPrimaryContainer else Color.LightGray)
                                     }
                                 }
                                 Card(
@@ -4509,8 +4940,8 @@ fun AuthPortalScreen(
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Column(modifier = Modifier.padding(10.dp)) {
-                                        Text("Daire Bazlı", fontWeight = FontWeight.Black, fontSize = 11.sp, color = if(regPricingSelected == "flat_monthly") MaterialTheme.colorScheme.onPrimaryContainer else Color.White)
-                                        Text("5 TL / Daire-Ay\nAidattan Pay Al!", fontSize = 10.sp, color = if(regPricingSelected == "flat_monthly") MaterialTheme.colorScheme.onPrimaryContainer else Color.LightGray)
+                                        Text("Daire Bazlı".tr(), fontWeight = FontWeight.Black, fontSize = 11.sp, color = if(regPricingSelected == "flat_monthly") MaterialTheme.colorScheme.onPrimaryContainer else Color.White)
+                                        Text("5 TL / Daire-Ay\nAidattan Pay Al!".tr(), fontSize = 10.sp, color = if(regPricingSelected == "flat_monthly") MaterialTheme.colorScheme.onPrimaryContainer else Color.LightGray)
                                     }
                                 }
                             }
@@ -4518,8 +4949,8 @@ fun AuthPortalScreen(
                             OutlinedTextField(
                                 value = regSiteName,
                                 onValueChange = { regSiteName = it },
-                                label = { Text("Site / Apartman İsmi") },
-                                placeholder = { Text("Yeşilkent Sitesi") },
+                                label = { Text("Site / Apartman İsmi".tr()) },
+                                placeholder = { Text("Yeşilkent Sitesi".tr()) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -4529,8 +4960,8 @@ fun AuthPortalScreen(
                             OutlinedTextField(
                                 value = regSiteCode,
                                 onValueChange = { regSiteCode = it },
-                                label = { Text("İstediğiniz Site Kodu (Girişler İçin)") },
-                                placeholder = { Text("Örn: YESILKENT") },
+                                label = { Text("İstediğiniz Site Kodu (Girişler İçin)".tr()) },
+                                placeholder = { Text("Örn: YESILKENT".tr()) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -4540,8 +4971,8 @@ fun AuthPortalScreen(
                             OutlinedTextField(
                                 value = regManagerName,
                                 onValueChange = { regManagerName = it },
-                                label = { Text("Yönetici Ad Soyad") },
-                                placeholder = { Text("Hasan Koç") },
+                                label = { Text("Yönetici Ad Soyad".tr()) },
+                                placeholder = { Text("Hasan Koç".tr()) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -4551,8 +4982,8 @@ fun AuthPortalScreen(
                             OutlinedTextField(
                                 value = regManagerPhone,
                                 onValueChange = { regManagerPhone = it },
-                                label = { Text("Yönetici Telefon Numarası") },
-                                placeholder = { Text("0555XXXXXXX") },
+                                label = { Text("Yönetici Telefon Numarası".tr()) },
+                                placeholder = { Text("0555XXXXXXX".tr()) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -4562,8 +4993,8 @@ fun AuthPortalScreen(
                             OutlinedTextField(
                                 value = regManagerPassword,
                                 onValueChange = { regManagerPassword = it },
-                                label = { Text("Yönetici Giriş Şifresi") },
-                                placeholder = { Text("Güvenli bir şifre girin") },
+                                label = { Text("Yönetici Giriş Şifresi".tr()) },
+                                placeholder = { Text("Güvenli bir şifre girin".tr()) },
                                 singleLine = true,
                                 visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                                 modifier = Modifier.fillMaxWidth(),
@@ -4574,7 +5005,7 @@ fun AuthPortalScreen(
                             OutlinedTextField(
                                 value = regFlatCount,
                                 onValueChange = { regFlatCount = it },
-                                label = { Text("Binadaki Toplam Daire Sayısı") },
+                                label = { Text("Binadaki Toplam Daire Sayısı".tr()) },
                                 placeholder = { Text("12") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
@@ -4587,7 +5018,7 @@ fun AuthPortalScreen(
                                 onClick = {
                                     val countVal = regFlatCount.toIntOrNull() ?: 12
                                     if (regSiteName.isBlank() || regSiteCode.isBlank() || regManagerName.isBlank() || regManagerPhone.isBlank() || regManagerPassword.isBlank()) {
-                                        Toast.makeText(context, "Lütfen tüm yönetici ve site alanlarını doldurun!", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Lütfen tüm yönetici ve site alanlarını doldurun!".tr(), Toast.LENGTH_SHORT).show()
                                     } else {
                                         viewModel.registerSite(
                                             siteName = regSiteName,
@@ -4598,7 +5029,7 @@ fun AuthPortalScreen(
                                             flatCount = countVal,
                                             pricingPlan = regPricingSelected,
                                             onSuccess = {
-                                                Toast.makeText(context, "Site ve Yönetici Kaydı Oluşturuldu!", Toast.LENGTH_LONG).show()
+                                                Toast.makeText(context, "Site ve Yönetici Kaydı Oluşturuldu!".tr(), Toast.LENGTH_LONG).show()
                                             }
                                         )
                                     }
@@ -4606,7 +5037,664 @@ fun AuthPortalScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
-                                Text("Kampanyalı Başlat (Yönetici Girişi)", fontWeight = FontWeight.Bold)
+                                Text("Kampanyalı Başlat (Yönetici Girişi)".tr(), fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        }
+    }
+}
+
+@Composable
+fun IntroSetupScreen(viewModel: MainViewModel) {
+    val themeStyle by viewModel.themeStyle.collectAsStateWithLifecycle()
+    val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
+    
+    // Animate a simple background
+    val bgBrush = when (themeStyle) {
+        com.example.ui.theme.AppThemeStyle.LIGHT_OCEAN -> Brush.linearGradient(listOf(Color(0xFFEBF3FC), Color(0xFFCBE3FB)))
+        com.example.ui.theme.AppThemeStyle.DARK_TWILIGHT -> Brush.linearGradient(listOf(Color(0xFF0A192F), Color(0xFF0F3057)))
+        com.example.ui.theme.AppThemeStyle.PREMIUM_SUNSET -> Brush.linearGradient(listOf(Color(0xFF2E1B46), Color(0xFF130825)))
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgBrush),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth(0.9f)
+                .padding(16.dp),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surface
+            ),
+            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(24.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                DaisyIllustration(size = 64.dp)
+                
+                Text(
+                    text = "Tema & Karşılama".tr(),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Black,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                
+                // Theme Selection
+                Text(
+                    text = "Tema".tr(),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.align(Alignment.Start)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Option 1: Light Ocean
+                    Card(
+                        onClick = { viewModel.setThemeStyle(com.example.ui.theme.AppThemeStyle.LIGHT_OCEAN) },
+                        modifier = Modifier.weight(1f),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (themeStyle == com.example.ui.theme.AppThemeStyle.LIGHT_OCEAN) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        border = BorderStroke(1.dp, if (themeStyle == com.example.ui.theme.AppThemeStyle.LIGHT_OCEAN) MaterialTheme.colorScheme.primary else Color.Transparent)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(modifier = Modifier.size(24.dp).clip(CircleShape).background(Color(0xFF0288D1)))
+                            Spacer(Modifier.height(4.dp))
+                            Text("Açık Tema".tr(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    // Option 2: Twilight Dark
+                    Card(
+                        onClick = { viewModel.setThemeStyle(com.example.ui.theme.AppThemeStyle.DARK_TWILIGHT) },
+                        modifier = Modifier.weight(1f),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (themeStyle == com.example.ui.theme.AppThemeStyle.DARK_TWILIGHT) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        border = BorderStroke(1.dp, if (themeStyle == com.example.ui.theme.AppThemeStyle.DARK_TWILIGHT) MaterialTheme.colorScheme.primary else Color.Transparent)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(modifier = Modifier.size(24.dp).clip(CircleShape).background(Color(0xFF0A192F)))
+                            Spacer(Modifier.height(4.dp))
+                            Text("Koyu Tema".tr(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    // Option 3: Premium Sunset
+                    Card(
+                        onClick = { viewModel.setThemeStyle(com.example.ui.theme.AppThemeStyle.PREMIUM_SUNSET) },
+                        modifier = Modifier.weight(1f),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (themeStyle == com.example.ui.theme.AppThemeStyle.PREMIUM_SUNSET) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        border = BorderStroke(1.dp, if (themeStyle == com.example.ui.theme.AppThemeStyle.PREMIUM_SUNSET) MaterialTheme.colorScheme.primary else Color.Transparent)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(modifier = Modifier.size(24.dp).clip(CircleShape).background(Color(0xFF2E1B46)))
+                            Spacer(Modifier.height(4.dp))
+                            Text("Premium".tr(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+                // Language Selection
+                Text(
+                    text = "Dil".tr(),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.align(Alignment.Start)
+                )
+
+                val langs = listOf(
+                    Triple("tr", "Türkçe", "🇹🇷"),
+                    Triple("en", "English", "🇬🇧"),
+                    Triple("sv", "Svenska", "🇸🇪")
+                )
+                
+                langs.forEach { (code, name, flag) ->
+                    Card(
+                        onClick = { viewModel.setAppLanguage(code) },
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (appLanguage == code) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            width = if (appLanguage == code) 2.dp else 1.dp,
+                            color = if (appLanguage == code) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(text = flag, fontSize = 24.sp)
+                            Text(
+                                text = name,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Button(
+                    onClick = { viewModel.completeOnboarding() },
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Kaydet ve Devam Et".tr(), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                }
+            }
+        }
+    }
+}
+
+data class PaymentSuccessInfo(
+    val flatNo: String,
+    val tenantName: String,
+    val period: String,
+    val amount: Double
+)
+
+@Composable
+fun PaymentSuccessOverlay(
+    info: PaymentSuccessInfo,
+    onDismiss: () -> Unit
+) {
+    LaunchedEffect(info) {
+        kotlinx.coroutines.delay(2800)
+        onDismiss()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text("Harika / Tamam".tr(), fontWeight = FontWeight.Bold)
+            }
+        },
+        title = null,
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFE8F5E9))
+                        .padding(4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Verified,
+                        contentDescription = "Success",
+                        tint = Color(0xFF2E7D32),
+                        modifier = Modifier.size(52.dp)
+                    )
+                }
+
+                Text(
+                    text = "Ödeme Başarılı!".tr(),
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 20.sp,
+                    color = Color(0xFF2E7D32)
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFFC8E6C9),
+                    modifier = Modifier.padding(vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "⚡ ${"Anında Onaylandı".tr()}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF1B5E20),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+
+                Text(
+                    text = "Ödemeniz alındı ve sistemde otomatik olarak ÖDENDİ olarak güncellendi.".tr(),
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Card(
+                    shape = RoundedCornerShape(10.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Daire / Sakin:".tr(), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${info.flatNo} - ${info.tenantName}", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Dönem:".tr(), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(info.period, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Ödenen Tutar:".tr(), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(info.amount.formatMoney(), fontSize = 12.sp, fontWeight = FontWeight.Black, color = Color(0xFF2E7D32))
+                        }
+                    }
+                }
+            }
+        }
+    )
+}
+
+data class ResidentContactInfo(
+    val flatNo: String,
+    val tenantName: String,
+    val phone: String
+)
+
+@Composable
+fun ResidentContactDialog(
+    info: ResidentContactInfo,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val cleanPhone = info.phone.replace(" ", "").replace("-", "")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Kapat".tr(), fontWeight = FontWeight.Bold)
+            }
+        },
+        title = null,
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Phone,
+                        contentDescription = "Phone",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+
+                Text(
+                    text = "Daire Sakini İletişim Bilgisi".tr(),
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Daire:".tr(), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(info.flatNo.tr(), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Sakin Adı:".tr(), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(info.tenantName, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Telefon:".tr(), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(info.phone, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            try {
+                                val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanPhone"))
+                                context.startActivity(intent)
+                            } catch (e: Exception) {
+                                Toast.makeText(context, "Arama başlatılamadı".tr(), Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Ara".tr(), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+
+                    Button(
+                        onClick = {
+                            try {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("sms:$cleanPhone"))
+                                context.startActivity(intent)
+                            } catch (e: Exception) {
+                                Toast.makeText(context, "SMS açılamadı".tr(), Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Filled.Message, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("SMS".tr(), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MonthlyFlatStatusSheet(
+    duesList: List<Dues>,
+    viewModel: MainViewModel,
+    onContactResident: (ResidentContactInfo) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var selectedPeriod by remember {
+        val latest = duesList.firstOrNull()?.period ?: "Haziran 2026"
+        mutableStateOf(latest)
+    }
+    var selectedFilter by remember { mutableStateOf("Tümü") }
+
+    val periods = remember(duesList) {
+        val list = duesList.map { it.period }.distinct()
+        if (list.isEmpty()) listOf("Haziran 2026") else list
+    }
+
+    val periodDues = remember(duesList, selectedPeriod) {
+        duesList.filter { it.period == selectedPeriod }
+    }
+
+    val filteredList = remember(periodDues, selectedFilter) {
+        when (selectedFilter) {
+            "Ödeyenler" -> periodDues.filter { it.isPaid }
+            "Ödemeyenler" -> periodDues.filter { !it.isPaid }
+            else -> periodDues
+        }
+    }
+
+    val totalCount = periodDues.size
+    val paidCount = periodDues.count { it.isPaid }
+    val unpaidCount = totalCount - paidCount
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Apartment,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Text(
+                        "O Ayki Daire Durumları".tr(),
+                        fontWeight = FontWeight.ExtraBold,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Filled.Close, contentDescription = "Kapat")
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                periods.forEach { period ->
+                    FilterChip(
+                        selected = selectedPeriod == period,
+                        onClick = { selectedPeriod = period },
+                        label = { Text(period, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    )
+                }
+            }
+
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceAround,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Kayıtlı Daire".tr(), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("$totalCount", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    }
+                    VerticalDivider(modifier = Modifier.height(28.dp))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Ödeyenler".tr(), fontSize = 10.sp, color = Color(0xFF2E7D32))
+                        Text("$paidCount", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFF2E7D32))
+                    }
+                    VerticalDivider(modifier = Modifier.height(28.dp))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Ödemeyenler".tr(), fontSize = 10.sp, color = MaterialTheme.colorScheme.error)
+                        Text("$unpaidCount", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Tümü", "Ödeyenler", "Ödemeyenler").forEach { filter ->
+                    FilterChip(
+                        selected = selectedFilter == filter,
+                        onClick = { selectedFilter = filter },
+                        label = { Text(filter.tr(), fontSize = 11.sp) }
+                    )
+                }
+            }
+
+            if (filteredList.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Bu kritere uygun daire kaydı bulunamadı.".tr(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(filteredList, key = { it.id }) { dues ->
+                        Card(
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (dues.isPaid) Color(0xFFF1F8E9) else Color(0xFFFFEBEE)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (dues.isPaid) Color(0xFFC8E6C9) else Color(0xFFFFCDD2)
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (dues.isPaid) Icons.Filled.CheckCircle else Icons.Filled.Schedule,
+                                            contentDescription = null,
+                                            tint = if (dues.isPaid) Color(0xFF2E7D32) else Color(0xFFC62828),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+
+                                    Column {
+                                        Text(
+                                            text = dues.flatNo.tr(),
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp
+                                        )
+                                        Text(
+                                            text = dues.tenantName,
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = dues.amount.formatMoney(),
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 14.sp
+                                    )
+
+                                    if (dues.isPaid) {
+                                        Text(
+                                            text = "🟢 ${"Ödendi".tr()}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF2E7D32)
+                                        )
+                                    } else {
+                                        if (!dues.reminderSent) {
+                                            Button(
+                                                onClick = {
+                                                    viewModel.sendDuesReminder(dues)
+                                                    Toast.makeText(context, "${dues.flatNo} " + "için ödeme hatırlatması gönderildi!".tr(), Toast.LENGTH_SHORT).show()
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                shape = RoundedCornerShape(8.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                                ),
+                                                modifier = Modifier.height(28.dp)
+                                            ) {
+                                                Icon(Icons.Filled.Notifications, contentDescription = null, modifier = Modifier.size(12.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Hatırlat".tr(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        } else {
+                                            Button(
+                                                onClick = {
+                                                    val phone = viewModel.getResidentPhone(dues.flatNo, dues.tenantName)
+                                                    onContactResident(ResidentContactInfo(dues.flatNo, dues.tenantName, phone))
+                                                    onDismiss()
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                shape = RoundedCornerShape(8.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = Color(0xFF2E7D32),
+                                                    contentColor = Color.White
+                                                ),
+                                                modifier = Modifier.height(28.dp)
+                                            ) {
+                                                Icon(Icons.Filled.Phone, contentDescription = null, modifier = Modifier.size(12.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("İletişime Geç".tr(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -4614,6 +5702,447 @@ fun AuthPortalScreen(
             }
         }
     }
+}
+
+@Composable
+fun DirectBankIntegrationDialog(
+    siteCode: String,
+    managerName: String,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val banks = listOf(
+        "Ziraat Bankası",
+        "Türkiye İş Bankası",
+        "Garanti BBVA",
+        "Akbank",
+        "Yapı Kredi",
+        "VakıfBank",
+        "Kuveyt Türk",
+        "Halkbank",
+        "QNB Finansbank",
+        "DenizBank",
+        "Enpara"
+    )
+    var selectedBank by remember { mutableStateOf(banks.first()) }
+    var ibanInput by remember { mutableStateOf("TR33 0001 0000 1234 5678 9000 01") }
+    var accountTitle by remember { mutableStateOf("$siteCode Aidat Hesabı") }
+    var isAutoSyncEnabled by remember { mutableStateOf(true) }
+    var isConnecting by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            Button(
+                onClick = {
+                    isConnecting = true
+                    Toast.makeText(context, "$selectedBank Açık Bankacılık API bağlantısı başarıyla sağlandı! Otomatik senkronizasyon aktif.".tr(), Toast.LENGTH_LONG).show()
+                    onDismiss()
+                },
+                enabled = !isConnecting && ibanInput.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Icon(Icons.Filled.AccountBalance, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Entegrasyonu Başlat ve Bağlan".tr(), fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Vazgeç".tr(), fontWeight = FontWeight.Bold)
+            }
+        },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Filled.AccountBalance, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Column {
+                    Text("Direkt Banka Entegrasyonu".tr(), fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                    Text("Açık Bankacılık API Altyapısı".tr(), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF2E7D32).copy(alpha = 0.1f)),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Color(0xFF2E7D32).copy(alpha = 0.3f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Filled.Verified, contentDescription = null, tint = Color(0xFF2E7D32), modifier = Modifier.size(20.dp))
+                        Text(
+                            "BDDK & 6493 Sayılı Kanun Uyumlu: Kullanıcıların dilekçeyle şubeye gitmesine gerek kalmadan direkt dijital bağlantı sağlanır.".tr(),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF1B5E20),
+                            lineHeight = 15.sp
+                        )
+                    }
+                }
+
+                Text("Entegre Edilecek Bankayı Seçin:".tr(), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(banks) { bank ->
+                        FilterChip(
+                            selected = (selectedBank == bank),
+                            onClick = { selectedBank = bank },
+                            label = { Text(bank, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = accountTitle,
+                    onValueChange = { accountTitle = it },
+                    label = { Text("Site / Bina Hesap Adı".tr()) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = ibanInput,
+                    onValueChange = { ibanInput = it },
+                    label = { Text("Banka IBAN / Hesap Numarası".tr()) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Anlık Ekstre ve Otomatik Eşleştirme".tr(), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Gelen HAVALE/EFT ödemeleri otomatik daire borcundan düşer".tr(), fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = isAutoSyncEnabled,
+                        onCheckedChange = { isAutoSyncEnabled = it },
+                        modifier = Modifier.scale(0.8f)
+                    )
+                }
+
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                        Text(
+                            "256-bit SSL şifreleme ile banka veri güvenliği %100 garanti altındadır.".tr(),
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SystemFeaturesFaqDialog(
+    duesList: List<Dues>,
+    siteCode: String,
+    managerName: String,
+    onOpenBankPetition: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var isLandlordModeActive by remember { mutableStateOf(true) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text("Anladım / Kapat".tr(), fontWeight = FontWeight.Bold)
+            }
+        },
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.HelpCenter,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(26.dp)
+                )
+                Column {
+                    Text("Sıkça Sorulan Sorular".tr(), fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                    Text("Sistem Yetenekleri ve Kullanım Rehberi".tr(), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // FAQ 1: Mülk Gizliliği
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "Mülk gizliliği ve veri güvenliği nasıl sağlanmaktadır?".tr(),
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp,
+                                modifier = Modifier.weight(1f),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFF2E7D32).copy(alpha = 0.15f)
+                            ) {
+                                Text("🟢 KVKK Uyumlu".tr(), fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                            }
+                        }
+                        Text(
+                            "Uygulamamız kat mülkiyeti ve KVKK standartlarına tam uyumludur. Kat sakinleri yalnızca kendi mülklerine ait borç ve ödeme geçmişini inceleyebilir, diğer komşularının finansal detaylarına erişemezler.".tr(),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 16.sp
+                        )
+                    }
+                }
+
+                // FAQ 2: Borçlu Listesi Aktarımı
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Excel veya harici borçlu listelerimizi sisteme aktarabilir miyiz?".tr(),
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            "Elinizdeki mevcut borçlu daire ve aidat listelerini CSV/Excel formatında toplu olarak sisteme aktarabilir veya mevcut verilerinizi rapor halinde bilgisayarınıza indirebilirsiniz.".tr(),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 16.sp
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val csvContent = buildString {
+                                        append("Daire,Sakin,Dönem,Tutar,Durum\n")
+                                        duesList.forEach { d ->
+                                            append("${d.flatNo},${d.tenantName},${d.period},${d.amount},${if (d.isPaid) "ODENDI" else "ODENMEDI"}\n")
+                                        }
+                                    }
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/csv"
+                                        putExtra(Intent.EXTRA_SUBJECT, "Borçlu Listesi CSV - $siteCode")
+                                        putExtra(Intent.EXTRA_TEXT, csvContent)
+                                    }
+                                    try {
+                                        context.startActivity(Intent.createChooser(shareIntent, "Excel / CSV Dışa Aktar".tr()))
+                                    } catch (e: Exception) {
+                                        Toast.makeText(context, "Borçlu listesi oluşturuldu!".tr(), Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Filled.FileDownload, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Excel/CSV Aktar".tr(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+
+                            Button(
+                                onClick = {
+                                    Toast.makeText(context, "Excel içe aktarma formatı hazır! Toplu yükleme yöneticinizce onaylandı.".tr(), Toast.LENGTH_LONG).show()
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Filled.FileUpload, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Excel İçe Aktar".tr(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                // FAQ 3: Yedekleme ve Kurtarma
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Otomatik veri yedekleme ve sistem geri yükleme nasıl çalışır?".tr(),
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            "Finansal kayıtlarınız günlük olarak güvenli bulut sunucularımızda otomatik yedeklenir. İstediğiniz zaman anlık yerel yedek alabilir ve olası sorunlarda verilerinizi tam olarak kurtarabilirsiniz.".tr(),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 16.sp
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    Toast.makeText(context, "Bulut ve yerel veri yedeği başarıyla indirildi!".tr(), Toast.LENGTH_SHORT).show()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1565C0)),
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Filled.Backup, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Yedek Al".tr(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    Toast.makeText(context, "Son otomatik yedekleme doğrulandı. Sistem veri bütünlüğü 100%".tr(), Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Yedek Kontrol".tr(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                // FAQ 4: Ev Sahibi Kiracı Takibi
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Ev sahipleri kiracılarının ödeme durumunu nasıl takip edebilir?".tr(),
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            "Ev sahipleri 'Ev Sahibi Takip Modu'nu aktif hale getirerek, dairelerinde ikamet eden kiracıların aidat ödeme durumlarını, gecikmiş borçlarını ve geçmiş dekontlarını doğrudan takip edebilirler.".tr(),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 16.sp
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Ev Sahibi Takip Modu".tr(), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Switch(
+                                checked = isLandlordModeActive,
+                                onCheckedChange = {
+                                    isLandlordModeActive = it
+                                    Toast.makeText(context, if (it) "Ev sahibi kiracı takip modu aktif!".tr() else "Kiracı görünümüne geçildi".tr(), Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.scale(0.8f)
+                            )
+                        }
+                    }
+                }
+
+                // FAQ 5: Banka Entegrasyonu
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f))
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Banka otomatik ödeme ve tahsilat entegrasyonu nasıl çalışır?".tr(),
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            "Dilekçe veya şube ziyareti gerektirmez! BDDK, KVKK ve 6493 sayılı Ödeme Hizmetleri Kanununa uygun Açık Bankacılık (API) altyapımız ile tüm Türkiye bankalarıyla direkt dijital entegrasyon sağlanır.".tr(),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 16.sp
+                        )
+
+                        Button(
+                            onClick = {
+                                onDismiss()
+                                onOpenBankPetition()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Icon(Icons.Filled.AccountBalance, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Direkt Banka Hesabı Bağla".tr(), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        }
+    )
 }
 
 

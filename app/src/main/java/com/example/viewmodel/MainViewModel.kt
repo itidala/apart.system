@@ -8,28 +8,43 @@ import com.example.ui.theme.AppThemeStyle
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
+enum class RoleType(val label: String, val badge: String) {
+    MANAGER("Yönetici", "👑 Yönetici"),
+    OWNER_RESIDENT("Kat Maliki Sakin", "🏠 Kat Maliki"),
+    TENANT("Kiracı Sakin", "🔑 Kiracı Sakin")
+}
+
 data class UserRole(
     val name: String,
     val flatNo: String,
     val isManager: Boolean,
+    val isTenant: Boolean = false,
+    val roleType: RoleType = if (isManager) RoleType.MANAGER else if (isTenant) RoleType.TENANT else RoleType.OWNER_RESIDENT,
     val siteCode: String = "PAPATYA123",
     val phone: String = "05551111111",
     val siteName: String = "Papatya Sitesi"
+)
+
+data class AutoPayInfo(
+    val enabled: Boolean,
+    val cardName: String,
+    val executionDay: String,
+    val maxLimit: Double
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository: Repository
 
     val roles = listOf(
-        UserRole("Ahmet Yılmaz", "Daire 1", false, "PAPATYA123", "05551111111", "Papatya Sitesi"),
-        UserRole("Mehmet Demir", "Daire 2", false, "PAPATYA123", "05552222222", "Papatya Sitesi"),
-        UserRole("Elif Kaya", "Daire 3", false, "PAPATYA123", "05553333333", "Papatya Sitesi"),
-        UserRole("Ayşe Özdemir", "Daire 4", false, "PAPATYA123", "05554444444", "Papatya Sitesi"),
-        UserRole("Can Demir", "Daire 5", false, "PAPATYA123", "05555555555", "Papatya Sitesi"),
-        UserRole("Zeynep Şahin", "Daire 6", false, "PAPATYA123", "05556666666", "Papatya Sitesi"),
-        UserRole("Mustafa Yıldız", "Daire 7", false, "PAPATYA123", "05557777777", "Papatya Sitesi"),
-        UserRole("Hüseyin Çelik", "Daire 8", false, "PAPATYA123", "05558888888", "Papatya Sitesi"),
-        UserRole("Apartman Yönetimi", "Yönetici", true, "PAPATYA123", "05551234567", "Papatya Sitesi")
+        UserRole("Ahmet Yılmaz", "Daire 1", isManager = false, isTenant = false, roleType = RoleType.OWNER_RESIDENT, siteCode = "PAPATYA123", phone = "05551111111", siteName = "Papatya Sitesi"),
+        UserRole("Mehmet Demir", "Daire 2", isManager = false, isTenant = true, roleType = RoleType.TENANT, siteCode = "PAPATYA123", phone = "05552222222", siteName = "Papatya Sitesi"),
+        UserRole("Elif Kaya", "Daire 3", isManager = false, isTenant = false, roleType = RoleType.OWNER_RESIDENT, siteCode = "PAPATYA123", phone = "05553333333", siteName = "Papatya Sitesi"),
+        UserRole("Ayşe Özdemir", "Daire 4", isManager = false, isTenant = true, roleType = RoleType.TENANT, siteCode = "PAPATYA123", phone = "05554444444", siteName = "Papatya Sitesi"),
+        UserRole("Can Demir", "Daire 5", isManager = false, isTenant = false, roleType = RoleType.OWNER_RESIDENT, siteCode = "PAPATYA123", phone = "05555555555", siteName = "Papatya Sitesi"),
+        UserRole("Zeynep Şahin", "Daire 6", isManager = false, isTenant = true, roleType = RoleType.TENANT, siteCode = "PAPATYA123", phone = "05556666666", siteName = "Papatya Sitesi"),
+        UserRole("Mustafa Yıldız", "Daire 7", isManager = false, isTenant = false, roleType = RoleType.OWNER_RESIDENT, siteCode = "PAPATYA123", phone = "05557777777", siteName = "Papatya Sitesi"),
+        UserRole("Hüseyin Çelik", "Daire 8", isManager = false, isTenant = true, roleType = RoleType.TENANT, siteCode = "PAPATYA123", phone = "05558888888", siteName = "Papatya Sitesi"),
+        UserRole("Apartman Yönetimi", "Yönetici", isManager = true, isTenant = false, roleType = RoleType.MANAGER, siteCode = "PAPATYA123", phone = "05551234567", siteName = "Papatya Sitesi")
     )
 
     private val _isLoggedIn = MutableStateFlow(false)
@@ -43,6 +58,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _themeStyle = MutableStateFlow(AppThemeStyle.LIGHT_OCEAN)
     val themeStyle: StateFlow<AppThemeStyle> = _themeStyle.asStateFlow()
+
+    private val _appLanguage = MutableStateFlow("tr")
+    val appLanguage: StateFlow<String> = _appLanguage.asStateFlow()
+
+    fun setAppLanguage(lang: String) {
+        _appLanguage.value = lang
+    }
+
+    private val _isOnboardingComplete = MutableStateFlow(false)
+    val isOnboardingComplete: StateFlow<Boolean> = _isOnboardingComplete.asStateFlow()
+
+    fun completeOnboarding() {
+        _isOnboardingComplete.value = true
+    }
 
     fun setThemeStyle(style: AppThemeStyle) {
         _themeStyle.value = style
@@ -78,7 +107,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _currentRole.value = roles[0]
     }
 
-    fun loginUser(siteCode: String, phone: String, passwordCode: String, isManager: Boolean) {
+    fun loginUser(siteCode: String, phone: String, passwordCode: String, isManager: Boolean, isTenant: Boolean = false) {
         viewModelScope.launch {
             _loginError.value = null
             val uppercaseCode = siteCode.uppercase().trim()
@@ -86,7 +115,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Allow Quick Demo Papatya Login
             if (uppercaseCode == "PAPATYA123" || uppercaseCode == "PAPATYA") {
                 val demoUser = roles.find { 
-                    it.phone == phone || (isManager && it.isManager) 
+                    it.phone == phone || (isManager && it.isManager) || (!isManager && isTenant && it.isTenant) || (!isManager && !isTenant && !it.isTenant && !it.isManager)
                 }
                 if (demoUser != null) {
                     _currentRole.value = demoUser
@@ -108,6 +137,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         name = site.managerName,
                         flatNo = "Yönetici",
                         isManager = true,
+                        isTenant = false,
+                        roleType = RoleType.MANAGER,
                         siteCode = site.siteCode,
                         phone = site.managerPhone,
                         siteName = site.siteName
@@ -119,10 +150,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 val resident = repository.getResidentByPhone(site.siteCode, phone.trim())
                 if (resident != null && resident.passwordCode == passwordCode) {
+                    val actualTenant = isTenant || resident.isTenant
                     _currentRole.value = UserRole(
                         name = resident.name,
                         flatNo = resident.flatNo,
                         isManager = false,
+                        isTenant = actualTenant,
+                        roleType = if (actualTenant) RoleType.TENANT else RoleType.OWNER_RESIDENT,
                         siteCode = resident.siteCode,
                         phone = resident.phone,
                         siteName = site.siteName
@@ -191,6 +225,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         phone: String,
         flatNo: String,
         passwordCode: String,
+        isTenant: Boolean = false,
         onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
@@ -210,7 +245,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 flatNo = flatNo,
                 name = name,
                 phone = phone,
-                passwordCode = passwordCode
+                passwordCode = passwordCode,
+                isTenant = isTenant
             )
             repository.insertResident(newResident)
             triggerFirebaseSync()
@@ -219,6 +255,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 name = name,
                 flatNo = flatNo,
                 isManager = false,
+                isTenant = isTenant,
+                roleType = if (isTenant) RoleType.TENANT else RoleType.OWNER_RESIDENT,
                 siteCode = activeSiteCode,
                 phone = phone,
                 siteName = activeSiteName
@@ -305,6 +343,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             initialValue = false
         )
 
+    // Auto-Pay State Flow for Current Resident Role
+    val autoPayConfig: StateFlow<AutoPayInfo> = combine(settingsList, _currentRole) { settings, role ->
+        val keyPrefix = "autopay_${role.siteCode}_${role.flatNo}"
+        val enabled = settings.any { it.key == "${keyPrefix}_enabled" && it.value == "true" }
+        val card = settings.find { it.key == "${keyPrefix}_card" }?.value ?: "Ziraat Bankası (**** 4242)"
+        val day = settings.find { it.key == "${keyPrefix}_day" }?.value ?: "Aidat Tanımlandığı An"
+        val limit = settings.find { it.key == "${keyPrefix}_limit" }?.value?.toDoubleOrNull() ?: 5000.0
+        AutoPayInfo(enabled = enabled, cardName = card, executionDay = day, maxLimit = limit)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = AutoPayInfo(false, "Ziraat Bankası (**** 4242)", "Aidat Tanımlandığı An", 5000.0)
+    )
+
+    fun updateAutoPayConfig(enabled: Boolean, cardName: String, executionDay: String, maxLimit: Double) {
+        viewModelScope.launch {
+            val role = _currentRole.value
+            val keyPrefix = "autopay_${role.siteCode}_${role.flatNo}"
+            repository.saveSetting("${keyPrefix}_enabled", enabled.toString())
+            repository.saveSetting("${keyPrefix}_card", cardName)
+            repository.saveSetting("${keyPrefix}_day", executionDay)
+            repository.saveSetting("${keyPrefix}_limit", maxLimit.toString())
+            triggerFirebaseSync()
+        }
+    }
+
+    fun executeAutoPayForResident(onResult: (Int) -> Unit = {}) {
+        viewModelScope.launch {
+            val role = _currentRole.value
+            val info = autoPayConfig.value
+            val unpaidForFlat = duesList.value.filter { 
+                it.siteCode == role.siteCode && it.flatNo == role.flatNo && !it.isPaid && it.amount <= info.maxLimit
+            }
+            var paidCount = 0
+            unpaidForFlat.forEach { due ->
+                repository.updatePaymentStatus(due.id, true)
+                paidCount++
+            }
+            if (paidCount > 0) {
+                triggerFirebaseSync()
+            }
+            onResult(paidCount)
+        }
+    }
+
     fun selectRole(role: UserRole) {
         _currentRole.value = role
     }
@@ -316,6 +399,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun sendDuesReminder(dues: Dues) {
+        viewModelScope.launch {
+            repository.updateDues(dues.copy(reminderSent = true))
+            triggerFirebaseSync()
+        }
+    }
+
+    fun getResidentPhone(flatNo: String, tenantName: String): String {
+        val roleMatch = roles.firstOrNull { 
+            it.flatNo.equals(flatNo, ignoreCase = true) || 
+            it.name.equals(tenantName, ignoreCase = true) ||
+            flatNo.contains(it.flatNo, ignoreCase = true)
+        }
+        if (roleMatch != null && roleMatch.phone.isNotBlank()) {
+            return roleMatch.phone
+        }
+        val digits = flatNo.filter { it.isDigit() }
+        val num = if (digits.isNotEmpty()) digits.padStart(2, '0') else "01"
+        return "0555 123 45 $num"
+    }
+
     fun deleteDues(dues: Dues) {
         viewModelScope.launch {
             repository.deleteDues(dues)
@@ -325,14 +429,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun addDues(flatNo: String, tenantName: String, period: String, amount: Double) {
         viewModelScope.launch {
+            val siteCode = _currentRole.value.siteCode
+            val isAutoPay = repository.getSetting("autopay_${siteCode}_${flatNo}_enabled") == "true"
+            val limitStr = repository.getSetting("autopay_${siteCode}_${flatNo}_limit")
+            val maxLimit = limitStr?.toDoubleOrNull() ?: 5000.0
+            val autoPaid = isAutoPay && amount <= maxLimit
+
             repository.insertDues(
                 Dues(
                     tenantName = tenantName,
                     flatNo = flatNo,
                     period = period,
                     amount = amount,
-                    isPaid = false,
-                    siteCode = _currentRole.value.siteCode
+                    isPaid = autoPaid,
+                    paymentDate = if (autoPaid) System.currentTimeMillis() else null,
+                    siteCode = siteCode
                 )
             )
             triggerFirebaseSync()
@@ -341,24 +452,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun bulkAddDuesForPeriod(period: String, amount: Double) {
         viewModelScope.launch {
+            val siteCode = _currentRole.value.siteCode
             // Bulk add to participants or default flats for the current site
-            val targetFlats = if (_currentRole.value.siteCode == "PAPATYA123") {
+            val targetFlats = if (siteCode == "PAPATYA123") {
                 roles.filter { !it.isManager }
             } else {
                 // Generate relative flats for registered site
                 (1..12).map { 
-                    UserRole("Sakin Daire $it", "Daire $it", false, _currentRole.value.siteCode)
+                    UserRole(name = "Sakin Daire $it", flatNo = "Daire $it", isManager = false, siteCode = siteCode)
                 }
             }
             targetFlats.forEach { role ->
+                val isAutoPay = repository.getSetting("autopay_${siteCode}_${role.flatNo}_enabled") == "true"
+                val limitStr = repository.getSetting("autopay_${siteCode}_${role.flatNo}_limit")
+                val maxLimit = limitStr?.toDoubleOrNull() ?: 5000.0
+                val autoPaid = isAutoPay && amount <= maxLimit
+
                 repository.insertDues(
                     Dues(
                         tenantName = role.name,
                         flatNo = role.flatNo,
                         period = period,
                         amount = amount,
-                        isPaid = false,
-                        siteCode = _currentRole.value.siteCode
+                        isPaid = autoPaid,
+                        paymentDate = if (autoPaid) System.currentTimeMillis() else null,
+                        siteCode = siteCode
                     )
                 )
             }
@@ -504,7 +622,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val activeSite = _currentRole.value.siteCode
             val lookupFlats = if (activeSite == "PAPATYA123") roles else {
-                (1..12).map { UserRole("Sakin Daire $it", "Daire $it", false, activeSite) }
+                (1..12).map { UserRole(name = "Sakin Daire $it", flatNo = "Daire $it", isManager = false, siteCode = activeSite) }
             }
             val mapping = lookupFlats.associateBy { it.flatNo }
             val selectedMembers = participantFlats.mapIndexed { index, flat ->
@@ -573,127 +691,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.deleteExpense(expense)
             triggerFirebaseSync()
-        }
-    }
-
-    // --- Gemini AI Help states ---
-    private val _aiResponse = MutableStateFlow<String?>(null)
-    val aiResponse: StateFlow<String?> = _aiResponse.asStateFlow()
-
-    private val _aiLoading = MutableStateFlow<Boolean>(false)
-    val aiLoading: StateFlow<Boolean> = _aiLoading.asStateFlow()
-
-    private val _aiError = MutableStateFlow<String?>(null)
-    val aiError: StateFlow<String?> = _aiError.asStateFlow()
-
-    fun resetAiState() {
-        _aiResponse.value = null
-        _aiError.value = null
-        _aiLoading.value = false
-    }
-
-    private fun getApartmentContextString(): String {
-        val build = StringBuilder()
-        
-        val role = _currentRole.value
-        build.append("Aktif Kullanıcı Rolü: ${role.name} (${role.flatNo}, Yönetici mi: ${if (role.isManager) "Evet" else "Hayır"})\n\n")
-        
-        build.append("--- AİDATLAR (Ödemeler) ---\n")
-        val dues = duesList.value
-        build.append("Toplam Aidat Kaydı Sayısı: ${dues.size}\n")
-        val paidCount = dues.count { it.isPaid }
-        val unpaidCount = dues.count { !it.isPaid }
-        val totalPaidAmount = dues.filter { it.isPaid }.sumOf { it.amount }
-        val totalUnpaidAmount = dues.filter { !it.isPaid }.sumOf { it.amount }
-        build.append("Ödenen Aidat Sayısı: $paidCount (Toplam: $totalPaidAmount TL)\n")
-        build.append("Geciken/Ödenmeyen Aidat Sayısı: $unpaidCount (Toplam: $totalUnpaidAmount TL)\n")
-        if (dues.isNotEmpty()) {
-            build.append("Dairelere göre son durum: ")
-            dues.take(15).forEach {
-                build.append("Daire ${it.flatNo} - ${it.period} Dönemi - ${it.amount} TL (${if (it.isPaid) "Ödendi" else "Ödenmedi"}), ")
-            }
-            build.append("\n")
-        }
-        build.append("\n")
-
-        build.append("--- APARTMAN KARARLARI & OYLAMALAR ---\n")
-        val proposals = proposalsList.value
-        build.append("Toplam Karar Sayısı: ${proposals.size}\n")
-        proposals.forEach {
-            build.append("• [ID: ${it.id}] Başlık: \"${it.title}\" | Açıklama: \"${it.description}\" | Oluşturan: ${it.creatorName} (${it.creatorFlatNo}) | Kabul: ${it.yesVotes}, Red: ${it.noVotes} | Durum: ${if (it.isCompleted) "Karara Bağlandı" else "Oylama Sürüyor"} | Onaylandı mı: ${if (it.isApproved) "Evet" else "Hayır"}\n")
-        }
-        build.append("\n")
-
-        build.append("--- APARTMAN GİDERLERİ ---\n")
-        val expenses = expensesList.value
-        val totalExpense = expenses.sumOf { it.amount }
-        build.append("Toplam Harcama Tutarı: $totalExpense TL\n")
-        expenses.forEach {
-            build.append("• ${it.description} - Kategori: ${it.category} - Tutar: ${it.amount} TL\n")
-        }
-        build.append("\n")
-
-        build.append("--- YARDIMLAŞMA KUMBARASI ---\n")
-        val txs = kumbaraTransactions.value
-        val donationsSum = txs.filter { it.isDonation }.sumOf { it.amount }
-        val usedSum = txs.filter { !it.isDonation }.sumOf { it.amount }
-        val balance = donationsSum - usedSum
-        build.append("Kumbara Güncel Bakiye: $balance TL (Toplam Bağış: $donationsSum TL, Kullanılan Yardım: $usedSum TL)\n")
-        txs.take(5).forEach {
-            build.append("• ${it.donorName} (Daire ${it.donorFlatNo}) - ${it.amount} TL (${if (it.isDonation) "Bağış" else "Daire ${it.usedForFlatNo ?: ""} için harcandı"})\n")
-        }
-        build.append("\n")
-
-        build.append("--- KOMŞU PAZARI (İLANLAR & YARDIMLAŞMA) ---\n")
-        val items = sharedItems.value
-        build.append("Toplam Aktif İlan Sayısı: ${items.size}\n")
-        items.forEach {
-            build.append("• [${it.type}] Başlık: \"${it.title}\" | Açıklama: \"${it.description}\" | Fiyat/Durum: \"${it.priceText}\" | Sahibi: ${it.ownerName} (Daire ${it.ownerFlatNo})\n")
-        }
-        build.append("\n")
-
-        build.append("--- ALTIN GÜNLERİ ---\n")
-        val days = goldDays.value
-        build.append("Toplam Altın Günü Grubu: ${days.size}\n")
-        days.forEach {
-            build.append("• Grup: \"${it.name}\" | Tur Başı Tutar: ${it.amountPerRound} TL | Mevcut/Toplam Tur: ${it.currentRound}/${it.totalRounds} | Aktif mi: ${if (it.isActive) "Evet" else "Hayır"}\n")
-        }
-        
-        return build.toString()
-    }
-
-    fun askGemini(question: String) {
-        _aiLoading.value = true
-        _aiError.value = null
-        _aiResponse.value = null
-
-        viewModelScope.launch {
-            val contextData = getApartmentContextString()
-            val systemPrompt = "Sen 'Apartman ve Site AI' akıllı asistanısın. Apartmanın mali bütçesi, aidat durumları, oylanan kararlar, komşular arası yardımlaşma kumbarası ve altın günleri verilerinden oluşan güncel durum raporu sana sağlanacaktır. Bu verilere dayanarak apartman sakinlerinin veya yöneticilerin sorularını profesyonel, yapıcı, kibar ve çözüm odaklı bir Türk diliyle yanıtlamalısın. Soruda özel olarak veri istenirse güncel sayısal bilgileri kesinlikle doğru yansıt, eğer veri yoksa mantıklı tahminler yürütmek yerine nazikçe yerel modda veri olmadığını söyle. Soruyla alakasız iddialar yapma. Verilen veriler dışında uydurma veriler icat etme."
-            val fullPrompt = "Sakin/Yönetici Sorusu:\n$question\n\nGüncel Apartman ve Site Durum Verileri:\n$contextData"
-            
-            val result = com.example.data.GeminiManager.generate(fullPrompt, systemPrompt)
-            result.onSuccess {
-                _aiResponse.value = it
-                _aiLoading.value = false
-            }.onFailure {
-                _aiError.value = it.localizedMessage ?: "Bağlantı hatası oluştu"
-                _aiLoading.value = false
-            }
-        }
-    }
-
-    fun generateRefinedProposal(title: String, draftDescription: String, onResponse: (String) -> Unit) {
-        viewModelScope.launch {
-            val systemPrompt = "Sen deneyimli bir bina yöneticisi ve apartman kurulu yazmanısın. Kullanıcı sana taslak bir apartman karar oylama başlığı ve kısa bir açıklama taslağı verecek. Sen bu taslağı; daha resmi, nezih, apartman sakinlerini ikna edebilecek, yasal apartman yönetmeliklerine uygun, objektif, net ve düzenli bir dille detaylandırıp geliştireceksin. Giderlerin paylaşımı, faydaları ve işbirliğinin önemini vurgulayan maddeleştirilmiş kısa bir metin döndür. Sadece üretilen oylama açıklaması metnini döndür, ek açıklamalar yazma."
-            val prompt = "Karar Başlığı: $title\nYazarın Kısa Notu: $draftDescription"
-            
-            val result = com.example.data.GeminiManager.generate(prompt, systemPrompt)
-            result.onSuccess {
-                onResponse(it)
-            }.onFailure {
-                onResponse("Hata: ${it.localizedMessage}\n\n(Bu karar taslağı yapay zeka tarafından geliştirilemedi, lütfen elinizle doldurunuz.)")
-            }
         }
     }
 }
