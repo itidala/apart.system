@@ -16,3 +16,20 @@
 local.properties
 .env
 debug.keystore
+
+# Build output, local credentials and device logs
+**/build/
+.build-outputs/
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.keystore.base64
+*.p12
+*.pem
+*.log
+logcat.txt
+*.apk
+*.aab
+google-services.json
+*firebase-adminsdk*.json
